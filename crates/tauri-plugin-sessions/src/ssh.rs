@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use tracing::{info, error};
+use tracing::{info, error, debug};
 
 /// Create a temporary askpass script that echoes a password.
 /// Returns (temp_dir, script_path). The temp_dir must be kept alive until SSH is done.
@@ -89,15 +89,15 @@ pub fn setup_remote(ssh_host: &str, ssh_port: Option<u16>, remote_port: u16, ide
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    info!("Full SSH command: {:?}", cmd);
+    info!("Setting up remote SSH: {}", ssh_host);
 
     let output = cmd.output().map_err(|e| Error::Ssh(format!("Failed to run ssh setup: {}", e)))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    info!("SSH setup exit code: {}", output.status);
-    info!("SSH setup stdout: '{}'", stdout);
-    info!("SSH setup stderr: '{}'", stderr);
+    debug!("SSH setup exit code: {}", output.status);
+    debug!("SSH setup stdout: '{}'", stdout);
+    debug!("SSH setup stderr: '{}'", stderr);
 
     // Clean up askpass temp files
     if let Some(dir) = askpass_dir {

@@ -71,7 +71,6 @@ export default function App() {
 
   const handleSave = async (data: { name: string; sessionType: SessionType }) => {
     try {
-      console.log('Saving session:', JSON.stringify(data, null, 2));
       if (editing) {
         await invoke('plugin:sessions|update_session', { args: { id: editing.id, ...data } });
       } else {
