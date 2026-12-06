@@ -88,11 +88,24 @@ export function createTerminal(terminalContainer: HTMLElement, options: ITermina
 	typedTerm.loadAddon(addons.search);
 	typedTerm.loadAddon(addons.serialize);
 	typedTerm.loadAddon(addons.unicode11);
-	typedTerm.loadAddon(addons.canvas);
-	typedTerm.loadAddon(addons.webgl);
-	addons.webgl.onContextLoss(() => {
-		addons.webgl.dispose();
-	});
+	// WebGL renderer, falling back to canvas when WebGL2 is unavailable (it throws) or its
+	// context is lost (browsers cap the number of WebGL contexts per page).
+	const useCanvas = () => {
+		try {
+			typedTerm.loadAddon(addons.canvas);
+		} catch {
+			// DOM renderer remains
+		}
+	};
+	try {
+		typedTerm.loadAddon(addons.webgl);
+		addons.webgl.onContextLoss(() => {
+			addons.webgl.dispose();
+			useCanvas();
+		});
+	} catch {
+		useCanvas();
+	}
 	typedTerm.loadAddon(addons.image);
 	typedTerm.loadAddon(addons.ligatures);
 	term.focus();
@@ -120,7 +133,7 @@ function getAddons() {
 			sixelScrolling: true, // whether to scroll on image output
 			sixelPaletteLimit: 256, // initial sixel palette size
 			sixelSizeLimit: 25000000, // size limit of a single sixel sequence
-			storageLimit: 128, // FIFO storage limit in MB
+			storageLimit: 32, // FIFO storage limit in MB (per terminal)
 			showPlaceholder: true, // whether to show a placeholder for evicted images
 			iipSupport: true, // enable iTerm IIP support
 			iipSizeLimit: 20000000, // size limit of a single IIP sequence
@@ -130,26 +143,6 @@ function getAddons() {
 	};
 }
 export type Addons = ReturnType<typeof getAddons>;
-function initAddons(term: TerminalType, addons: ReturnType<typeof getAddons>): void {
-	const disposeWebglRenderer = () => {
-		try {
-			addons.webgl?.dispose();
-		} catch {
-			// ignore
-		}
-		// @ts-ignore
-
-		addons.webgl = undefined;
-	};
+function initAddons(term: TerminalType, _addons: ReturnType<typeof getAddons>): void {
 	term.unicode.activeVersion = '11';
-	return;
-	if (window.WebGL2RenderingContext && document.createElement('canvas').getContext('webgl2')) {
-		addons.webgl = new WebglAddon();
-		addons.webgl.onContextLoss(() => {
-			disposeWebglRenderer();
-		});
-		term.loadAddon(addons.webgl);
-	} else {
-		disposeWebglRenderer();
-	}
 }

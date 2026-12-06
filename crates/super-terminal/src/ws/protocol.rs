@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct WsMessage {
     pub namespace: String,
     pub name: String,
+    /// Missing data (e.g. `undefined` dropped by JSON.stringify) is `null`.
+    #[serde(default)]
     pub data: serde_json::Value,
     pub id: Option<u64>,
 }

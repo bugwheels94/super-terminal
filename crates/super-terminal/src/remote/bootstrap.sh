@@ -1,0 +1,132 @@
+# Runs on the remote host inside the SSH session that also carries the port forward.
+# Placeholders (__PORT__, ...) are filled in by the local server. Output lines starting
+# with ST_STAGE / ST_RESULT / ST_ERROR are read by the local server; everything else
+# is just shown in the login terminal.
+PORT=__PORT__
+VERSION=__VERSION__
+# Build hash (git commit) of the desktop app; the remote binary should match it.
+EXPECTED_BUILD=__BUILD__
+AUTO_INSTALL=__AUTO_INSTALL__
+# 1 when the user asked to reinstall: run the install command from the README and
+# restart the server on the new binary.
+REINSTALL=__REINSTALL__
+# Remembers which app build we last tried to install for, so a build without a
+# matching release (e.g. a dev build) doesn't download on every connect.
+INSTALL_MARKER="$HOME/.config/super-terminal/install-attempt"
+INSTALLER_URL=https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh
+
+stage() { echo "ST_STAGE $*"; }
+fail() { echo "ST_ERROR $*"; exit 1; }
+
+# Build hash of a binary, from `--version` output like "super-terminal 1.2.3 (abc123)".
+# Empty for older releases.
+build_of() {
+	"$1" --version 2>/dev/null | sed -n 's/.*(\([0-9A-Za-z._-]*\)).*/\1/p' | head -n 1
+}
+
+# Installed binary, preferring one that matches the app's build.
+find_bin() {
+	first=""
+	for candidate in \
+		"$(command -v super-terminal-headless 2>/dev/null)" \
+		"$HOME/.local/bin/super-terminal-headless" \
+		/usr/local/bin/super-terminal-headless \
+		/opt/homebrew/bin/super-terminal-headless \
+		/home/linuxbrew/.linuxbrew/bin/super-terminal-headless; do
+		if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+			[ -z "$first" ] && first="$candidate"
+			if [ "$(build_of "$candidate")" = "$EXPECTED_BUILD" ]; then
+				echo "$candidate"
+				return 0
+			fi
+		fi
+	done
+	[ -n "$first" ] && echo "$first" && return 0
+	return 1
+}
+
+download() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL "$1"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -qO- "$1"
+	else
+		return 1
+	fi
+}
+
+install_bin() {
+	[ "$AUTO_INSTALL" = 1 ] || fail "super-terminal-headless is not installed on $(hostname) and auto-install is off"
+	stage "Installing super-terminal-headless"
+	installer=$(download "$INSTALLER_URL") || fail "Could not download the installer (curl or wget with internet access is required)"
+	# Prefer the version matching this app; fall back to the latest release.
+	echo "$installer" | VERSION="v$VERSION" sh || echo "$installer" | sh || fail "Installing super-terminal-headless failed"
+}
+
+# Stop the running server: newer builds via their state file, older releases (no
+# `stop` command) by process name. Its terminals' shells restart.
+stop_running_server() {
+	"$1" stop >/dev/null 2>&1
+	if command -v pkill >/dev/null 2>&1; then
+		# Match the binary itself, not any command line that mentions the name.
+		pkill -u "$(id -u)" -f '(^|/)super-terminal-headless( |$)' >/dev/null 2>&1
+	fi
+	sleep 1
+}
+
+mkdir -p "$HOME/.config/super-terminal" 2>/dev/null
+
+BIN=""
+if [ "$REINSTALL" = 1 ]; then
+	stage "Reinstalling super-terminal-headless"
+	echo "Running: curl -fsSL $INSTALLER_URL | sh"
+	installer=$(download "$INSTALLER_URL") || fail "Could not download the installer (curl or wget with internet access is required)"
+	echo "$installer" | sh || fail "Installing super-terminal-headless failed"
+	BIN=$(find_bin) || fail "super-terminal-headless was installed but cannot be found"
+	# Don't auto-update again for this app build.
+	echo "$EXPECTED_BUILD" >"$INSTALL_MARKER"
+	echo "Installed: $("$BIN" --version 2>/dev/null || echo "$BIN")"
+	stage "Restarting super-terminal on port $PORT"
+	stop_running_server "$BIN"
+fi
+
+BIN=${BIN:-$(find_bin)} || {
+	install_bin
+	BIN=$(find_bin) || fail "super-terminal-headless was installed but cannot be found"
+}
+
+CURRENT_BUILD=$(build_of "$BIN")
+if [ "$EXPECTED_BUILD" != unknown ] && [ "$CURRENT_BUILD" != "$EXPECTED_BUILD" ]; then
+	if [ "$REINSTALL" != 1 ] && [ "$AUTO_INSTALL" = 1 ] && [ "$(cat "$INSTALL_MARKER" 2>/dev/null)" != "$EXPECTED_BUILD" ]; then
+		stage "Updating super-terminal-headless (remote build ${CURRENT_BUILD:-unknown}, app build $EXPECTED_BUILD)"
+		echo "$EXPECTED_BUILD" >"$INSTALL_MARKER"
+		install_bin
+		BIN=$(find_bin) || fail "super-terminal-headless was installed but cannot be found"
+		CURRENT_BUILD=$(build_of "$BIN")
+	fi
+	if [ "$CURRENT_BUILD" != "$EXPECTED_BUILD" ]; then
+		echo "Note: no release matches this app's build ($EXPECTED_BUILD); using $BIN (build ${CURRENT_BUILD:-unknown})"
+	fi
+fi
+
+stage "Starting super-terminal on port $PORT"
+# Replaces a running server that is a different build than $BIN.
+OUT=$("$BIN" ensure --port "$PORT" --replace-other-builds 2>&1)
+RESULT=$(echo "$OUT" | grep '^ST_RESULT ' | tail -n 1)
+if [ -n "$RESULT" ]; then
+	echo "$RESULT"
+elif echo "$OUT" | grep -q '^ST_ERROR '; then
+	echo "$OUT" | grep '^ST_ERROR ' | tail -n 1
+	exit 1
+else
+	# Older release without the `ensure` command (no matching release could be
+	# installed): start it the old way.
+	if ! { command -v pgrep >/dev/null 2>&1 && pgrep -f super-terminal-headless >/dev/null 2>&1; }; then
+		nohup "$BIN" --port "$PORT" >>"$HOME/.config/super-terminal/headless.log" 2>&1 </dev/null &
+		sleep 2
+	fi
+	echo "ST_RESULT {\"status\":\"legacy\",\"port\":$PORT}"
+fi
+
+# Keep the session open: the port forward lives as long as this session.
+while :; do sleep 3600; done

@@ -4,10 +4,8 @@
   "version": "../package.json",
   "identifier": "com.super-terminal.desktop",
   "build": {
-    "frontendDist": "../crates/tauri-plugin-sessions/ui/dist",
-    "devUrl": "http://localhost:1421",
-    "beforeDevCommand": "npm run dev --prefix crates/tauri-plugin-sessions/ui -- --port 1421",
-    "beforeBuildCommand": "npm run build && npm install --prefix crates/tauri-plugin-sessions/ui && npm run build --prefix crates/tauri-plugin-sessions/ui"
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [],

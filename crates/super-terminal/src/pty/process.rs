@@ -137,6 +137,10 @@ pub fn kill_pty(terminal_id: i64, pty_map: &PtyMap) {
         if let Err(e) = process.child.kill() {
             error!(terminal_id, error = %e, "Failed to kill PTY process");
         }
+        // Reap it so it doesn't linger as a zombie (off the async runtime: wait blocks).
+        std::thread::spawn(move || {
+            let _ = process.child.wait();
+        });
     }
 }
 

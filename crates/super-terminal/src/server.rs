@@ -2,13 +2,14 @@ use anyhow::Result;
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        WebSocketUpgrade,
+        Path, WebSocketUpgrade,
     },
-    http::{header, StatusCode, Uri},
-    response::IntoResponse,
+    http::{header, HeaderMap, StatusCode, Uri},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
-    Router,
+    Json, Router,
 };
+use serde_json::json;
 use rust_embed::Embed;
 use std::sync::Arc;
 use tower_http::services::ServeDir;
@@ -21,17 +22,160 @@ struct UiAssets;
 use crate::cleanup;
 use crate::config::Config;
 use crate::db;
+use crate::auth;
 use crate::history;
 use crate::pty;
+use crate::remote::http::percent_decode;
+use crate::remote::{self, RemoteManager};
 use crate::ws::broadcast::Broadcaster;
-use crate::ws::protocol::WsMessage;
-use crate::ws::routes::{project, shell_script, terminal, AppState};
+use crate::ws::protocol::{WsMessage, WsResponse};
+use crate::ws::routes::{connection, project, shell_script, terminal, AppState};
 
-#[derive(Clone)]
+/// Default password from the config; while it is unchanged, no password is required.
+const DEFAULT_PASSWORD: &str = "password";
+
+const LOGIN_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><title>Super Terminal</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f4f4f5">
+<form method="post" action="password" style="background:#fff;padding:24px;border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:12px;min-width:280px">
+<strong>Super Terminal</strong>__ERROR__<input type="password" name="password" placeholder="Password" autofocus required style="padding:8px;font-size:14px">
+<button type="submit" style="padding:8px;font-size:14px">Unlock</button></form></body></html>"#;
+
+fn login_page(error: Option<&str>) -> Html<String> {
+    let error = error
+        .map(|e| format!(r#"<span style="color:#c62828;font-size:13px">{e}</span>"#))
+        .unwrap_or_default();
+    Html(LOGIN_HTML.replace("__ERROR__", &error))
+}
+
+/// `name=value` pairs from the request's cookies.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+}
+
 struct ServerState {
     app: AppState,
-    auth_password: String,
+    /// Token of the required password (see `auth::token`), if one is configured.
+    token: Option<String>,
 }
+
+impl ServerState {
+    fn password_set(&self) -> bool {
+        self.token.is_some()
+    }
+
+    fn accepts_password(&self, password: &str) -> bool {
+        self.token
+            .as_ref()
+            .map_or(true, |t| auth::constant_time_eq(auth::token(password).as_bytes(), t.as_bytes()))
+    }
+
+    /// The `st_auth` token cookie, or the plain `password` cookie older releases (and
+    /// older desktop apps connecting to this server) send.
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        let Some(required) = &self.token else {
+            return true;
+        };
+        cookies(headers).any(|(name, value)| match name {
+            auth::COOKIE => auth::constant_time_eq(value.as_bytes(), required.as_bytes()),
+            auth::LEGACY_COOKIE => self.accepts_password(&percent_decode(value)),
+            _ => false,
+        })
+    }
+}
+
+/// `Set-Cookie` headers for a successful login: the token, and removal of an older
+/// release's plain-password cookie.
+fn login_cookies(token: &str) -> axum::response::AppendHeaders<[(header::HeaderName, String); 2]> {
+    axum::response::AppendHeaders([
+        (header::SET_COOKIE, format!("{}={token}; Path=/; HttpOnly; SameSite=Lax", auth::COOKIE)),
+        (header::SET_COOKIE, format!("{}=; Path=/; Max-Age=0", auth::LEGACY_COOKIE)),
+    ])
+}
+
+/// Split `host[:port]` (IPv6 in brackets) into a lowercase host without brackets and an
+/// optional port. `None` if it doesn't parse.
+fn split_host_port(s: &str) -> Option<(String, Option<u16>)> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let port = match &rest[end + 1..] {
+            "" => None,
+            p => Some(p.strip_prefix(':')?.parse::<u16>().ok()?),
+        };
+        (&rest[..end], port)
+    } else {
+        match s.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p.parse::<u16>().ok()?)),
+            None => (s, None),
+        }
+    };
+    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '@') {
+        return None;
+    }
+    Some((host.to_ascii_lowercase(), port))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+}
+
+/// Hosts a public DNS name can't stand for, so DNS rebinding can't reach us through them:
+/// IP literals, localhost, mDNS `.local` names and single-label names.
+fn is_rebinding_safe_host(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
+        || is_loopback_host(host)
+        || host.ends_with(".local")
+        || !host.contains('.')
+}
+
+/// Guard against other websites driving the terminal from the user's browser.
+/// Only browsers send `Origin` on WebSockets; other clients (our own pass-through,
+/// scripts) are unaffected. A browser socket must come from this server's own page or a
+/// loopback page (e.g. the Vite dev server). Without a password the `Host` must also be
+/// one that DNS rebinding can't produce.
+fn origin_allowed(headers: &HeaderMap, password_set: bool) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Some(origin) = origin.to_str().ok() else {
+        return false;
+    };
+    // `Origin: null` (sandboxed iframes, file://) or anything unparseable is rejected.
+    let parsed = origin
+        .strip_prefix("http://")
+        .map(|rest| (rest, 80u16))
+        .or_else(|| origin.strip_prefix("https://").map(|rest| (rest, 443u16)))
+        .and_then(|(rest, default_port)| {
+            split_host_port(rest).map(|(host, port)| (host, port.unwrap_or(default_port)))
+        });
+    let Some((origin_host, origin_port)) = parsed else {
+        return false;
+    };
+    let Some((host, host_port)) = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .and_then(split_host_port)
+    else {
+        return false;
+    };
+    let same_origin = origin_host == host && origin_port == host_port.unwrap_or(80);
+    if !same_origin && !is_loopback_host(&origin_host) {
+        return false;
+    }
+    password_set || is_rebinding_safe_host(&host)
+}
+
 
 /// Run the super-terminal server.
 pub async fn run(config: Config) -> Result<()> {
@@ -45,57 +189,90 @@ pub async fn run(config: Config) -> Result<()> {
 
     let pty_map = pty::new_pty_map();
     let broadcaster = Broadcaster::new();
+    let remotes = RemoteManager::new(pool.clone(), broadcaster.clone());
 
     let state = AppState {
         pool,
         pty_map,
         broadcaster,
+        remotes: remotes.clone(),
+        output: crate::pty::output::OutputLog::new(),
     };
 
     // Determine UI path
     let ui_path = config.ui_path.clone();
 
-    let server_state = Arc::new(ServerState {
-        app: state,
-        auth_password: config.auth_password.clone(),
-    });
+    let token = Some(config.auth_password.as_str())
+        .filter(|p| !p.is_empty() && *p != DEFAULT_PASSWORD)
+        .map(auth::token);
+    if token.is_some() {
+        info!("Password protection is enabled");
+    }
+    let server_state = Arc::new(ServerState { app: state, token });
+    let port = config.port;
 
     let mut app = Router::new()
         .route(
             "/password",
             post({
-                let _st = server_state.clone();
+                let st = server_state.clone();
                 move |body: String| async move {
+                    let Some(token) = &st.token else {
+                        return Redirect::to("./").into_response();
+                    };
+                    // Form encoding: `+` is a space.
                     let password = body
                         .split('&')
-                        .find_map(|pair| {
-                            let mut parts = pair.splitn(2, '=');
-                            if parts.next() == Some("password") {
-                                parts.next().map(|s| s.to_string())
-                            } else {
-                                None
-                            }
-                        })
+                        .find_map(|pair| pair.strip_prefix("password="))
+                        .map(|v| percent_decode(&v.replace('+', " ")))
                         .unwrap_or_default();
-
-                    (
-                        StatusCode::OK,
-                        [(
-                            "Set-Cookie",
-                            format!("password={};Path=/", password),
-                        )],
-                        "",
-                    )
+                    if !st.accepts_password(&password) {
+                        return (StatusCode::UNAUTHORIZED, login_page(Some("Wrong password"))).into_response();
+                    }
+                    (login_cookies(token), Redirect::to("./")).into_response()
                 }
+            }),
+        )
+        .route(
+            "/health",
+            get(move || async move {
+                Json(json!({
+                    "name": "super-terminal",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "build": crate::BUILD_HASH,
+                    "port": port,
+                    "pid": std::process::id(),
+                }))
             }),
         )
         .route(
             "/ws",
             get({
                 let st = server_state.clone();
-                move |ws: WebSocketUpgrade| async move {
+                move |headers: HeaderMap, ws: WebSocketUpgrade| async move {
+                    if !origin_allowed(&headers, st.password_set()) {
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                    if !st.authorized(&headers) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
                     ws.protocols(["ws"])
                         .on_upgrade(move |socket| handle_socket(socket, st))
+                }
+            }),
+        )
+        .route(
+            "/remote/{id}/ws",
+            get({
+                let st = server_state.clone();
+                move |Path(id): Path<i64>, headers: HeaderMap, ws: WebSocketUpgrade| async move {
+                    if !origin_allowed(&headers, st.password_set()) {
+                        return StatusCode::FORBIDDEN.into_response();
+                    }
+                    if !st.authorized(&headers) {
+                        return StatusCode::UNAUTHORIZED.into_response();
+                    }
+                    remote::proxy::handle(st.app.remotes.clone(), id, ws).await
                 }
             }),
         );
@@ -106,21 +283,37 @@ pub async fn run(config: Config) -> Result<()> {
             ServeDir::new(&path).append_index_html_on_directories(true),
         );
     } else {
-        app = app.fallback(serve_embedded);
+        let st = server_state.clone();
+        app = app.fallback(move |uri: Uri, headers: HeaderMap| async move {
+            let path = uri.path().trim_start_matches('/');
+            let is_page = path.is_empty() || path == "index.html" || !path.contains('.');
+            if is_page && !st.authorized(&headers) {
+                return login_page(None).into_response();
+            }
+            // Swap an older release's plain-password cookie for the token.
+            if let (true, Some(token)) = (is_page, &st.token) {
+                if cookies(&headers).any(|(name, _)| name == auth::LEGACY_COOKIE) {
+                    return (login_cookies(token), serve_embedded(uri).await).into_response();
+                }
+            }
+            serve_embedded(uri).await
+        });
     }
 
     let addr = format!("{}:{}", config.host, config.port);
     info!("Running at {}", addr);
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    axum::serve(listener, app)
+    let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
-        .await?;
+        .await;
+    remotes.shutdown();
+    result?;
 
     Ok(())
 }
 
-async fn serve_embedded(uri: Uri) -> impl IntoResponse {
+async fn serve_embedded(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
 
     // Try exact file, then fall back to index.html for SPA routing
@@ -199,6 +392,14 @@ async fn handle_message(state: &AppState, client_id: u64, text: &str) {
         Ok(m) => m,
         Err(e) => {
             error!("Failed to parse WS message: {}", e);
+            // Still answer if the frame carries an id, so the request doesn't hang.
+            let id = serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|v| v.get("id").and_then(serde_json::Value::as_u64));
+            if let Some(id) = id {
+                let reply = WsResponse::err(Some(id), format!("Invalid request: {e}"));
+                state.broadcaster.send_to_client(client_id, &reply.to_json());
+            }
             return;
         }
     };
@@ -209,10 +410,8 @@ async fn handle_message(state: &AppState, client_id: u64, text: &str) {
         "shell-script" => {
             shell_script::handle(state, client_id, &msg.name, &msg.data, msg.id).await
         }
-        _ => {
-            error!("Unknown namespace: {}", msg.namespace);
-            Ok(())
-        }
+        "connection" => connection::handle(state, client_id, &msg.name, &msg.data, msg.id).await,
+        other => Err(anyhow::anyhow!("Unknown namespace: {other}")),
     };
 
     if let Err(e) = result {
@@ -222,12 +421,73 @@ async fn handle_message(state: &AppState, client_id: u64, text: &str) {
             error = %e,
             "Route handler error"
         );
+        // Answer requests that failed, so the client's promise doesn't hang forever.
+        // (The connection namespace answers its own errors.)
+        if let Some(id) = msg.id {
+            if msg.namespace != "connection" {
+                let reply = WsResponse::err(Some(id), e.to_string());
+                state.broadcaster.send_to_client(client_id, &reply.to_json());
+            }
+        }
     }
 }
 
 async fn shutdown_signal() {
-    tokio::signal::ctrl_c()
-        .await
-        .expect("Failed to install CTRL+C signal handler");
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("Failed to install CTRL+C signal handler");
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
     info!("Shutting down...");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(origin: Option<&str>, host: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        if let Some(o) = origin {
+            h.insert(header::ORIGIN, o.parse().unwrap());
+        }
+        h.insert(header::HOST, host.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn origin_rules() {
+        // Non-browser clients (no Origin) are always allowed.
+        assert!(origin_allowed(&headers(None, "devbox.example.com:3879"), false));
+        // Own page, by IP or localhost.
+        assert!(origin_allowed(&headers(Some("http://127.0.0.1:3879"), "127.0.0.1:3879"), false));
+        assert!(origin_allowed(&headers(Some("http://192.168.1.5:3879"), "192.168.1.5:3879"), false));
+        assert!(origin_allowed(&headers(Some("http://[::1]:3879"), "[::1]:3879"), false));
+        assert!(origin_allowed(&headers(Some("http://mymac.local:3879"), "mymac.local:3879"), false));
+        // Vite dev server on another loopback port.
+        assert!(origin_allowed(&headers(Some("http://localhost:1420"), "127.0.0.1:3879"), false));
+        // Another website: cross-site WebSocket hijacking.
+        assert!(!origin_allowed(&headers(Some("https://evil.example"), "127.0.0.1:3879"), false));
+        assert!(!origin_allowed(&headers(Some("https://evil.example"), "127.0.0.1:3879"), true));
+        assert!(!origin_allowed(&headers(Some("null"), "127.0.0.1:3879"), false));
+        // DNS rebinding: same origin, but a public name; fine only with a password.
+        assert!(!origin_allowed(&headers(Some("http://rebind.evil.example:3879"), "rebind.evil.example:3879"), false));
+        assert!(origin_allowed(&headers(Some("http://term.example.com:3879"), "term.example.com:3879"), true));
+        // Port mismatch is a different origin.
+        assert!(!origin_allowed(&headers(Some("http://192.168.1.5:8080"), "192.168.1.5:3879"), false));
+    }
 }

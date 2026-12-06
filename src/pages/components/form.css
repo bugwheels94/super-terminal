@@ -1,0 +1,135 @@
+/* Plain form styles shared by dialogs (shell scripts, ...). */
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	font-size: 13px;
+}
+.form-row {
+	display: grid;
+	grid-template-columns: 160px minmax(0, 1fr);
+	align-items: start;
+	gap: 6px 12px;
+}
+.form-label {
+	padding-top: 6px;
+	text-align: right;
+	color: #333;
+}
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
+.form-input,
+.form-select,
+.form-textarea {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 6px 10px;
+	font-size: 13px;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	background: #fff;
+	outline: none;
+}
+.form-textarea {
+	font-family: Menlo, Consolas, monospace;
+	font-size: 12px;
+	min-height: 120px;
+	resize: vertical;
+}
+.form-input:focus,
+.form-select:focus,
+.form-textarea:focus {
+	border-color: #1677ff;
+	box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.15);
+}
+.form-input.invalid,
+.form-textarea.invalid {
+	border-color: #ff4d4f;
+}
+.form-error {
+	color: #ff4d4f;
+	font-size: 12px;
+}
+.form-divider {
+	border: none;
+	border-top: 1px solid #eee;
+	margin: 4px 0;
+}
+.form-group {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid #eee;
+	border-radius: 8px;
+	background: #fafafa;
+}
+.form-inline {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+}
+.form-actions {
+	display: flex;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.form-muted {
+	color: #888;
+	padding-top: 6px;
+}
+.btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 14px;
+	font-size: 13px;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	background: #fff;
+	color: #333;
+	cursor: pointer;
+}
+.btn:hover {
+	border-color: #1677ff;
+	color: #1677ff;
+}
+.btn-primary {
+	background: #1677ff;
+	border-color: #1677ff;
+	color: #fff;
+}
+.btn-primary:hover {
+	background: #4096ff;
+	color: #fff;
+}
+.btn-danger {
+	border-color: #ff4d4f;
+	color: #ff4d4f;
+}
+.btn-danger:hover {
+	background: #fff1f0;
+	border-color: #ff4d4f;
+	color: #ff4d4f;
+}
+.btn-dashed {
+	border-style: dashed;
+	align-self: flex-start;
+}
+.btn-icon {
+	padding: 6px 8px;
+}
+.script-preview {
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 12px;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	padding: 12px;
+	background: #fafafa;
+}

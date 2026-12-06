@@ -1,12 +1,19 @@
+pub(crate) mod auth;
 pub mod cleanup;
 pub mod config;
+pub mod daemon;
 pub mod db;
 pub mod history;
 pub mod pty;
+pub mod remote;
+pub(crate) mod utf8;
 pub mod server;
 pub mod ws;
 
 pub use config::Config;
+
+/// Build hash (git commit) this binary was built from; "unknown" without git.
+pub const BUILD_HASH: &str = env!("SUPER_TERMINAL_BUILD_HASH");
 
 use anyhow::Result;
 

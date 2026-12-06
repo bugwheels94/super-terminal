@@ -1,9 +1,10 @@
 {
   "identifier": "default",
   "description": "Default capabilities for Super Terminal",
-  "windows": ["*"],
+  "windows": [
+    "*"
+  ],
   "permissions": [
-    "core:default",
-    "sessions:default"
+    "core:default"
   ]
 }

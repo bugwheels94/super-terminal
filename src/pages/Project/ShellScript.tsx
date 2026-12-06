@@ -7,8 +7,11 @@ import {
   usePostProjectScript,
 } from "../../services/shellScript";
 import { ws } from "../../utils/socket";
+import type { ServerMessage } from "../../utils/connection";
 import { Shell } from "./Shell";
 import Drawer from "../components/Drawer";
+import { updateCached } from "../../utils/reactQueryPlus/cache";
+import { appendUnique, byId, removeWhere, replaceWhere } from "../../utils/lists";
 
 const ShellScriptComponent = ({
   projectId,
@@ -25,58 +28,28 @@ const ShellScriptComponent = ({
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
   useEffect(() => {
-    function listener(e: any) {
-      if (typeof e.detail !== "string") return;
-      let message: any;
-      try {
-        message = JSON.parse(e.detail);
-      } catch {
-        return;
-      }
-
+    function listener({ detail: message }: CustomEvent<ServerMessage>) {
       if (!message.name || !message.name.startsWith("response|")) return;
       const name = message.name.replace(/^response\|/, "");
+      if (!name.endsWith(":script") || !message.data) return;
 
+      const pid = Number(message.data.projectId);
+      const key = getProjectScriptQueryKey(pid);
+      const script = message.data.data as ShellScript;
+      const scriptId = Number(message.data.scriptId);
       switch (name) {
-        case "post:script": {
-          const pid = Number(message.data.projectId);
-          const key = [getProjectScriptQueryKey(pid), "query"];
-          const oldData = queryClient.getQueryData(key) as ShellScript[];
-          queryClient.setQueryData(key, [...(oldData || []), message.data.data]);
-          break;
-        }
-        case "clone:script": {
-          const pid = Number(message.data.projectId);
-          const key = [getProjectScriptQueryKey(pid), "query"];
-          const oldData = queryClient.getQueryData(key) as ShellScript[];
-          queryClient.setQueryData(key, [...(oldData || []), message.data.data]);
-          break;
-        }
-        case "patch:script": {
-          const pid = Number(message.data.projectId);
-          const key = [getProjectScriptQueryKey(pid), "query"];
-          const oldData = queryClient.getQueryData(key) as ShellScript[];
-          queryClient.setQueryData(
-            key,
-            (oldData || []).map((shellScript) => {
-              if (shellScript.id === Number(message.data.scriptId)) {
-                return message.data.data;
-              }
-              return shellScript;
-            }),
+        case "post:script":
+        case "clone:script":
+          updateCached<ShellScript[]>(queryClient, key, (scripts) =>
+            appendUnique(scripts, script, (a, b) => a.id === b.id),
           );
           break;
-        }
-        case "delete:script": {
-          const pid = Number(message.data.projectId);
-          const key = [getProjectScriptQueryKey(pid), "query"];
-          const oldData = queryClient.getQueryData(key) as ShellScript[];
-          queryClient.setQueryData(
-            key,
-            (oldData || []).filter((script) => Number(message.data.scriptId) !== script.id),
-          );
+        case "patch:script":
+          updateCached<ShellScript[]>(queryClient, key, (scripts) => replaceWhere(scripts, byId(scriptId), () => script));
           break;
-        }
+        case "delete:script":
+          updateCached<ShellScript[]>(queryClient, key, (scripts) => removeWhere(scripts, byId(scriptId)));
+          break;
       }
     }
     ws.addEventListener("message", listener);

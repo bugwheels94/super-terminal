@@ -11,6 +11,7 @@ import { useReactQueryPlusSetter } from "./provider";
 import { stableValueHash } from "./utils";
 import { capitalizeFirstLetter, pascalToSentence } from "../string";
 import { ApiError } from "../error";
+import { cacheKey } from "./cache";
 
 export const useQueryPlus = <
   PromiseResolutionData = unknown,
@@ -28,7 +29,7 @@ export const useQueryPlus = <
     hideGlobalFetcher?: boolean;
   } = {},
 ): UseQueryResult<SelectedData, TError> => {
-  const actualKey = Array.isArray(queryKey) ? queryKey.concat("query") : [queryKey, "query"];
+  const actualKey = cacheKey(queryKey);
   const temp = useDeepCompareMemoize(actualKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const hash = useMemo(() => stableValueHash(actualKey), temp);

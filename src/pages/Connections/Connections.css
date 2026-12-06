@@ -1,0 +1,183 @@
+.connections {
+	padding: 0 1.5rem 1.5rem;
+	font-size: 13px;
+	min-width: 520px;
+}
+.connections-hint {
+	color: #555;
+}
+.connections-empty {
+	color: #888;
+	text-align: center;
+	padding: 1rem;
+}
+.connection-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid #e0e0e0;
+	border-radius: 8px;
+	margin-bottom: 8px;
+	background: #fafafa;
+}
+.connection-dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	margin-top: 4px;
+	flex-shrink: 0;
+}
+.connection-main {
+	flex: 1;
+	min-width: 0;
+}
+.connection-type {
+	font-size: 10px;
+	color: #666;
+	border: 1px solid #ccc;
+	border-radius: 4px;
+	padding: 0 4px;
+}
+.connection-desc {
+	color: #666;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.connection-message {
+	color: #b45309;
+	font-size: 12px;
+	margin-top: 2px;
+}
+.connection-actions {
+	display: flex;
+	gap: 4px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+.connection-actions button,
+.connections-add,
+.connection-form-actions button,
+.remote-placeholder-actions button {
+	font-size: 12px;
+	padding: 4px 10px;
+	border: 1px solid #ccc;
+	border-radius: 4px;
+	background: #fff;
+	cursor: pointer;
+}
+.connections-add {
+	margin-top: 8px;
+}
+.connection-form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.connection-form label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-weight: 500;
+}
+.connection-form input,
+.connection-form select {
+	padding: 6px 10px;
+	font-size: 13px;
+	border: 1px solid #ccc;
+	border-radius: 4px;
+	font-weight: normal;
+}
+.connection-form .connection-form-check {
+	flex-direction: row;
+	align-items: center;
+	font-weight: normal;
+}
+.connection-error {
+	color: #c00;
+	background: #fff0f0;
+	border: 1px solid #fcc;
+	border-radius: 4px;
+	padding: 6px 10px;
+}
+.connection-form-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.remote-placeholder-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 1rem;
+	font-size: 13px;
+	color: #444;
+}
+.remote-placeholder-state {
+	font-weight: 600;
+}
+.remote-placeholder-message {
+	color: #b45309;
+	max-width: 90%;
+	text-align: center;
+	word-break: break-word;
+}
+.remote-placeholder-actions {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	justify-content: center;
+}
+/* Above other dialogs (e.g. Connections), since it opens by itself when a login is needed. */
+.drawer.login-drawer {
+	z-index: 10001;
+	width: min(1100px, 90vw);
+	min-width: 0;
+	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
+}
+.login-terminal {
+	box-sizing: border-box;
+	width: 100%;
+	height: min(560px, 65vh);
+	padding: 0 1rem 1rem;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.login-terminal-status {
+	font-size: 12px;
+	color: #555;
+}
+.login-terminal-xterm {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	/* Same as the xterm theme background, so unused space doesn't show as a band. */
+	background: #31363b;
+	padding: 4px;
+}
+.connection-link {
+	border: none;
+	background: none;
+	padding: 0;
+	color: #2563eb;
+	text-decoration: underline;
+	cursor: pointer;
+	font-size: inherit;
+}
+.connection-form .connection-form-check {
+	justify-content: flex-start;
+	gap: 8px;
+}
+.connection-form .connection-form-check input {
+	flex: 0 0 auto;
+	width: auto;
+	margin: 0;
+	padding: 0;
+}

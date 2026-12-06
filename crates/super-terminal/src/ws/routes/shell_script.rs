@@ -2,7 +2,6 @@ use anyhow::Result;
 use serde_json::json;
 use std::fs;
 use std::io::Write as _;
-use tracing::error;
 
 use crate::config::{config_dir, is_windows};
 use crate::db::queries;
@@ -10,6 +9,7 @@ use crate::pty::process::write_to_pty;
 use crate::ws::protocol::{WsBroadcast, WsResponse};
 
 use super::AppState;
+use crate::ws::params::{req_i64, req_id};
 
 pub async fn handle(
     state: &AppState,
@@ -20,10 +20,7 @@ pub async fn handle(
 ) -> Result<()> {
     match name {
         "post:script" => {
-            let project_id = data
-                .get("projectId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let project_id = req_i64(data, "projectId")?;
             let name = data
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -53,14 +50,8 @@ pub async fn handle(
         }
 
         "clone:script" => {
-            let project_id = data
-                .get("projectId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let script_id = data
-                .get("scriptId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let project_id = req_i64(data, "projectId")?;
+            let script_id = req_i64(data, "scriptId")?;
 
             let original = queries::get_script(&state.pool, script_id).await?;
             let cloned = queries::create_script(
@@ -82,14 +73,8 @@ pub async fn handle(
         }
 
         "execute:script" => {
-            let script_id = data
-                .get("scriptId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let terminal_id = data
-                .get("terminalId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let script_id = req_i64(data, "scriptId")?;
+            let terminal_id = req_i64(data, "terminalId")?;
             let parameters = data
                 .get("parameters")
                 .and_then(|v| v.as_object())
@@ -146,14 +131,8 @@ pub async fn handle(
         }
 
         "patch:script" => {
-            let script_id = data
-                .get("scriptId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let project_id = data
-                .get("projectId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let script_id = req_i64(data, "scriptId")?;
+            let project_id = req_i64(data, "projectId")?;
             let updates = data.get("script").cloned().unwrap_or(json!({}));
 
             queries::update_script(&state.pool, script_id, &updates).await?;
@@ -173,7 +152,7 @@ pub async fn handle(
         }
 
         "get:scripts" => {
-            let project_id = data.as_i64().unwrap_or(0);
+            let project_id = req_id(data)?;
             let scripts = queries::get_scripts(&state.pool, project_id).await?;
 
             let response = WsResponse::ok(msg_id, json!(scripts));
@@ -183,14 +162,8 @@ pub async fn handle(
         }
 
         "delete:script" => {
-            let script_id = data
-                .get("scriptId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let project_id = data
-                .get("projectId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let script_id = req_i64(data, "scriptId")?;
+            let project_id = req_i64(data, "projectId")?;
 
             queries::delete_script(&state.pool, script_id).await?;
 
@@ -203,9 +176,7 @@ pub async fn handle(
                 .send_to_group(&project_id.to_string(), &broadcast.to_json());
         }
 
-        _ => {
-            error!("Unknown shell-script route: {}", name);
-        }
+        _ => anyhow::bail!("Unknown shell-script route: {name}"),
     }
 
     Ok(())

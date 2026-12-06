@@ -3,7 +3,8 @@ set -e
 
 REPO="bugwheels94/super-terminal"
 BINARY_NAME="super-terminal-headless"
-INSTALL_DIR="/usr/local/bin"
+# Override with INSTALL_DIR=...; pin a release with VERSION=v1.2.3.
+INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
 # Detect OS and architecture
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -13,6 +14,7 @@ case "$OS" in
   linux)
     case "$ARCH" in
       x86_64) TARGET="x86_64-unknown-linux-musl" ;;
+      aarch64|arm64) TARGET="aarch64-unknown-linux-musl" ;;
       *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
     esac
     ;;
@@ -28,14 +30,17 @@ case "$OS" in
     ;;
 esac
 
-# Get latest version
-if command -v curl >/dev/null 2>&1; then
-  LATEST=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
-elif command -v wget >/dev/null 2>&1; then
-  LATEST=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
-else
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   echo "Error: curl or wget is required"
   exit 1
+fi
+
+if [ -n "${VERSION:-}" ]; then
+  LATEST="$VERSION"
+elif command -v curl >/dev/null 2>&1; then
+  LATEST=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
+else
+  LATEST=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
 fi
 
 if [ -z "$LATEST" ]; then
@@ -58,13 +63,22 @@ else
 fi
 
 tar xzf "$TMPDIR/$ASSET" -C "$TMPDIR"
+chmod +x "$TMPDIR/$BINARY_NAME"
 
-if [ -w "$INSTALL_DIR" ]; then
+if [ -d "$INSTALL_DIR" ] && [ -w "$INSTALL_DIR" ]; then
   mv "$TMPDIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
-else
+elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  sudo mkdir -p "$INSTALL_DIR"
   sudo mv "$TMPDIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
+else
+  # No write access and no passwordless sudo (e.g. over SSH): install for this user.
+  INSTALL_DIR="$HOME/.local/bin"
+  mkdir -p "$INSTALL_DIR"
+  mv "$TMPDIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
+  case ":$PATH:" in
+    *":$INSTALL_DIR:"*) ;;
+    *) echo "Note: add $INSTALL_DIR to your PATH" ;;
+  esac
 fi
-
-chmod +x "$INSTALL_DIR/$BINARY_NAME"
 
 echo "$BINARY_NAME $LATEST installed to $INSTALL_DIR/$BINARY_NAME"

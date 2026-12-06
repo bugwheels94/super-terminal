@@ -1,0 +1,54 @@
+.command-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 1rem 1rem;
+	min-width: min(720px, 80vw);
+	box-sizing: border-box;
+}
+.command-editor-input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 8px 10px;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.4;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	outline: none;
+	resize: vertical;
+}
+.command-editor-input:focus {
+	border-color: #1677ff;
+	box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.15);
+}
+.command-editor-menu {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	max-height: 240px;
+	overflow-y: auto;
+	border: 1px solid #e0e0e0;
+	border-radius: 6px;
+	background: #fff;
+	box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+}
+.command-editor-menu.hidden {
+	display: none;
+}
+.command-editor-menu li {
+	padding: 5px 10px;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 12px;
+	white-space: pre;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+.command-editor-menu li.highlighted {
+	background: #e6f0ff;
+}
+.command-editor-hint {
+	font-size: 11px;
+	color: #888;
+}

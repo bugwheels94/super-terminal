@@ -104,6 +104,9 @@ jobs:
           - platform: ubuntu-latest
             target: x86_64-unknown-linux-musl
             artifact: linux-x64
+          - platform: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            artifact: linux-arm64
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: windows-x64
@@ -179,6 +182,7 @@ jobs:
 
           HEADLESS_MAC_ARM64_SHA=$(shasum -a 256 assets/super-terminal-headless-aarch64-apple-darwin.tar.gz | awk '{print $1}')
           HEADLESS_LINUX_SHA=$(shasum -a 256 assets/super-terminal-headless-x86_64-unknown-linux-musl.tar.gz | awk '{print $1}')
+          HEADLESS_LINUX_ARM64_SHA=$(shasum -a 256 assets/super-terminal-headless-aarch64-unknown-linux-musl.tar.gz | awk '{print $1}')
 
           DMG_FILE=$(ls assets/*.dmg | head -1)
           DMG_SHA=$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')
@@ -204,6 +208,10 @@ jobs:
               if Hardware::CPU.intel?
                 url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/super-terminal-headless-x86_64-unknown-linux-musl.tar.gz"
                 sha256 "${HEADLESS_LINUX_SHA}"
+              end
+              if Hardware::CPU.arm?
+                url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/super-terminal-headless-aarch64-unknown-linux-musl.tar.gz"
+                sha256 "${HEADLESS_LINUX_ARM64_SHA}"
               end
             end
 

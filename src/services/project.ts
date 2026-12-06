@@ -1,9 +1,13 @@
-import { UseMutationOptions, useMutation } from "@tanstack/react-query";
+import { UseMutationOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { ITheme } from "xterm";
 import { fetchSocket } from "../utils/fetch";
 import { useMutationPlus } from "../utils/reactQueryPlus/mutation";
 import { useQueryPlus } from "../utils/reactQueryPlus/query";
 import { ApiError } from "../utils/error";
+import { setCached, updateCached } from "../utils/reactQueryPlus/cache";
+import { appendUnique, byId, removeWhere, replaceWhere } from "../utils/lists";
+import { pool, ServerMessage } from "../utils/connection";
 
 export type Project = {
   slug: string;
@@ -19,6 +23,7 @@ export type PostProjectRequest = Omit<Project, "id">;
 export type PatchProjectRequest = Partial<Project>;
 export const getProjectQueryKey = (id: number) => `/projects/${id}`;
 export const getProjectsQueryKey = () => `/projects`;
+export const runningProjectsQueryKey = "/running-projects";
 
 export const usePatchProject = (
   projectId: number,
@@ -30,7 +35,7 @@ export const usePatchProject = (
       fetchSocket<Project>(`patch:project`, {
         data: { project: body as any, id: projectId },
         namespace: "project",
-      }).catch(),
+      }),
     options,
   );
 };
@@ -82,7 +87,7 @@ export const useDeleteProject = (id: number) => {
 };
 export const useGetRunningProjects = () => {
   return useQueryPlus(
-    "/running-projects",
+    runningProjectsQueryKey,
     () =>
       fetchSocket<number[]>(`get:running-projects`, {
         namespace: "project",
@@ -105,3 +110,44 @@ export const useDeleteProjectRunningStatus = (
     ...options,
   });
 };
+
+/** Keeps project caches in sync with the local server's broadcasts. Mount once. */
+export function useProjectBroadcasts() {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const listener = ({ detail: message }: CustomEvent<ServerMessage>) => {
+      switch (message.name) {
+        case "response|post:running-projects":
+          updateCached<number[]>(queryClient, runningProjectsQueryKey, (ids) => appendUnique(ids, Number(message.data)));
+          break;
+        case "response|close:running-projects":
+          updateCached<number[]>(queryClient, runningProjectsQueryKey, (ids) =>
+            removeWhere(ids, (id) => id === Number(message.data)),
+          );
+          break;
+        case "response|patch:project": {
+          const project = message.data as Project;
+          setCached(queryClient, getProjectQueryKey(project.id), project);
+          updateCached<Project[]>(queryClient, getProjectsQueryKey(), (projects) =>
+            replaceWhere(projects, byId(project.id), () => project),
+          );
+          break;
+        }
+        case "response|post:projects": {
+          const project = message.data as Project;
+          updateCached<Project[]>(queryClient, getProjectsQueryKey(), (projects) =>
+            appendUnique(projects, project, (a, b) => a.id === b.id),
+          );
+          break;
+        }
+        case "response|delete:project":
+          updateCached<Project[]>(queryClient, getProjectsQueryKey(), (projects) =>
+            removeWhere(projects, byId(Number(message.data))),
+          );
+          break;
+      }
+    };
+    pool.local.addEventListener("message", listener);
+    return () => pool.local.removeEventListener("message", listener);
+  }, [queryClient]);
+}

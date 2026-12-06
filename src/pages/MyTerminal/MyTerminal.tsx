@@ -7,12 +7,11 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
-  useReducer,
   useRef,
 } from "react";
-import { ws } from "../../utils/socket";
+import { Connection, useSocketState } from "../../utils/connection";
 import { Addons, createTerminal } from "../../utils/Terminal";
-import { Input, AutoComplete } from "antd";
+import { CommandEditor } from "./CommandEditor";
 import "./MyTerminal.css";
 
 import {
@@ -33,7 +32,6 @@ import { ShellScriptExecution } from "./ShellScriptExecution";
 import { ContextMenuContextProvider, ItemType } from "../Project/Project";
 import { hasSomeParentTheClass } from "../../utils/dom";
 import { Drawer } from "../components/Drawer";
-import { fetchSocket } from "../../utils/fetch";
 
 function copyText(text: string) {
   if (navigator?.clipboard?.writeText) {
@@ -58,17 +56,33 @@ const settingsFormStyle = { display: 'flex', flexDirection: 'column', gap: '1.25
 const settingsRowStyle = { display: 'grid', gridTemplateColumns: '1fr 1fr', alignItems: 'center', gap: '1rem' } as React.CSSProperties;
 const settingsLabelStyle = { fontSize: '13px', color: '#333' } as React.CSSProperties;
 const settingsInputStyle = { padding: '6px 10px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', outline: 'none', background: '#fff' } as React.CSSProperties;
+/** Turn off every mouse reporting mode (X10, normal, highlight, button, any-event, encodings). */
+const MOUSE_REPORTING_OFF =
+  "\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l";
 const settingsTextareaStyle = { ...settingsInputStyle, fontFamily: 'Menlo, Consolas, monospace', minHeight: '80px', resize: 'vertical' as const } as React.CSSProperties;
 
 function TerminalSettingsForm({ terminal, patchTerminal, error }: { terminal: Terminal; patchTerminal: (v: any) => void; error: any }) {
   const [values, setValues] = useState({ ...terminal });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Changes not saved yet; several fields edited within the delay are saved together.
+  const pendingRef = useRef<Record<string, string>>({});
+  const flush = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    const pending = pendingRef.current;
+    pendingRef.current = {};
+    if (Object.keys(pending).length) patchTerminal(pending);
+  }, [patchTerminal]);
+  // Save what's pending when the settings close.
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => () => flushRef.current(), []);
 
   const set = (key: string, value: string) => {
-    const next = { ...values, [key]: value };
-    setValues(next as any);
+    setValues((current) => ({ ...current, [key]: value }) as any);
+    pendingRef.current[key] = value;
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => patchTerminal({ [key]: value }), 1000);
+    timerRef.current = setTimeout(flush, 1000);
   };
 
   return (
@@ -103,9 +117,15 @@ function TerminalSettingsForm({ terminal, patchTerminal, error }: { terminal: Te
 }
 
 type Props = {
+  /** Local project: display settings (theme, font) and shell scripts come from here. */
   project: Project;
   terminal: Terminal;
+  /** Id of the project on the terminal's own server (differs from project.id for remote terminals). */
   projectId: number;
+  /** Connection the terminal lives on; every terminal message goes through it. */
+  conn: Connection;
+  /** Shown as a badge for remote terminals. */
+  connectionLabel?: string;
   mainCommandCounter: number;
   commandToExecute: string;
   setCommandToExecute: (_: string) => void;
@@ -118,25 +138,38 @@ export type MyTerminalHandle = {
 export const MyTerminal = memo(
   forwardRef<MyTerminalHandle, Props>(
     (
-      { terminal, projectId, mainCommandCounter, project, commandToExecute, setCommandToExecute },
+      {
+        terminal,
+        projectId,
+        conn,
+        connectionLabel,
+        mainCommandCounter,
+        project,
+        commandToExecute,
+        setCommandToExecute,
+      },
       ref,
     ) => {
-      console.log("MyTerminal render", terminal.id);
       const [isPatching, setIsPatching] = useState(false);
-      const { mutate: patchTerminal, error } = usePatchTerminal(projectId, terminal.id);
+      const { mutate: patchTerminal, error } = usePatchTerminal(projectId, terminal.id, {}, conn);
+      const [socketState] = useSocketState(conn);
 
       const [editorCommand, setEditorCommand] = useState("");
-      const [isCommandSuggestionOpen, setIsCommandSuggestionOpen] = useState(false);
       const [searchValue, setSearchValue] = useState("");
       const [commandQuery, setCommandQuery] = useState("");
       const [isCommandEditorVisible, setIsCommandEditorVisible] = useState(false);
-      const { data } = useGetTerminalCommands(terminal.id, commandQuery, {
-        initialData: [],
-      });
-      const { mutate: cloneTerminal } = useCloneTerminal(project.id);
+      const { data } = useGetTerminalCommands(
+        terminal.id,
+        commandQuery,
+        {
+          initialData: [],
+        },
+        conn,
+      );
+      const { mutate: cloneTerminal } = useCloneTerminal(projectId, {}, conn);
       const { data: projectScripts } = useGetProjectScripts(project.id);
       const [executionScript, setExecutionScript] = useState<ShellScript | null>(null);
-      const { mutate: deleteTerminal } = useDeleteTerminal(projectId, terminal.id);
+      const { mutate: deleteTerminal } = useDeleteTerminal(projectId, terminal.id, {}, conn);
       const containerRef = useRef<HTMLDivElement>(null);
       const xtermContainerRef = useRef<HTMLDivElement>(null);
 
@@ -219,25 +252,8 @@ export const MyTerminal = memo(
         [projectScripts],
       );
 
-      type Action = { type: "set"; payload: State } | { type: "reset" };
-      type State = {
-        xterm: XTerm;
-        addons: Addons;
-      } | null;
-
       const contextMenuContextProvider = useContext(ContextMenuContextProvider);
-
-      function reducer(state: State, action: Action): State {
-        switch (action.type) {
-          case "set":
-            return action.payload;
-          case "reset":
-            return null;
-          default:
-            return state;
-        }
-      }
-      const [state, dispatch] = useReducer(reducer, null);
+      const [state, setState] = useState<{ xterm: XTerm; addons: Addons } | null>(null);
 
       // Context menu on right-click
       useEffect(() => {
@@ -261,38 +277,16 @@ export const MyTerminal = memo(
       // Main command execution
       useEffect(() => {
         if (mainCommandCounter === 0 || terminal.mainCommand == null) return;
-        fetchSocket("post:terminal-command", {
+        conn.fetch("post:terminal-command", {
           data: {
             command: terminal.mainCommand + "\r\n",
             terminalId: terminal.id,
           },
           forget: true,
+          namespace: "terminal",
         });
-      }, [mainCommandCounter, terminal.id, terminal.mainCommand]);
+      }, [mainCommandCounter, terminal.id, terminal.mainCommand, conn]);
 
-      // Listen for terminal data from WebSocket
-      useEffect(() => {
-        if (!state) return;
-        function listener(e: any) {
-          if (!state) return;
-          const { detail } = e;
-          try {
-            const message = JSON.parse(detail);
-            switch (message.name) {
-              case "terminal-data": {
-                const terminalId = Number(message.data.id);
-                const data = message.data.data;
-                if (terminalId !== terminal.id) return;
-                state.xterm.write(data);
-              }
-            }
-          } catch (e) {}
-        }
-        ws.addEventListener("message", listener);
-        return () => {
-          ws.removeEventListener("message", listener);
-        };
-      }, [terminal.id, state]);
 
       // Expose fit method to parent
       useImperativeHandle(
@@ -377,71 +371,132 @@ export const MyTerminal = memo(
         });
 
         // Click handler for command editor
-        container.addEventListener("click", (e: MouseEvent) => {
+        const onClick = (e: MouseEvent) => {
           const target = e.target as HTMLElement | null;
           if (!e.metaKey) return;
           if (hasSomeParentTheClass(target, "searchBar")) return;
           executeCommandRef.current("editor");
-        });
+        };
+        container.addEventListener("click", onClick);
 
         // Write restored logs
         terminal.logs?.forEach(({ log }) => {
           xterm.write(log);
         });
+        // Replayed output may have switched on mouse reporting for a program that is no
+        // longer running (e.g. the shell was restarted); mouse moves would then type
+        // escape codes into the shell. Mouse-driven programs normally use the alternate
+        // screen, so mouse reporting on the normal screen after a replay is stale.
+        // (Servers also emit a reset whenever they start a new shell.)
+        xterm.write("", () => {
+          if (xterm.modes.mouseTrackingMode !== "none" && xterm.buffer.active.type === "normal") {
+            xterm.write(MOUSE_REPORTING_OFF);
+          }
+        });
+        // Live output, subscribed in the same task the snapshot was written in so nothing
+        // falls in between; output that arrived before this view existed (and isn't in
+        // the snapshot) is delivered first.
+        const unsubscribe = conn.onTerminalData(terminal.id, (data) => xterm.write(data), terminal.seq);
 
-        // Send resize events to server
-        xterm.onResize(
-          debounce(({ cols, rows }: { cols: number; rows: number }) => {
-            fetchSocket(`patch:terminal`, {
-              data: {
-                id: terminal.id,
-                projectId,
-                terminal: {
-                  meta: { cols, rows },
-                },
+        // Keep the PTY size in sync with the visible terminal.
+        let lastSentSize = "";
+        const sendSize = (force = false) => {
+          const size = `${xterm.cols}x${xterm.rows}`;
+          if (!force && size === lastSentSize) return;
+          lastSentSize = size;
+          conn.fetch(`patch:terminal`, {
+            data: {
+              id: terminal.id,
+              projectId,
+              terminal: {
+                meta: { cols: xterm.cols, rows: xterm.rows },
               },
-              forget: true,
-              namespace: "terminal",
-            });
-          }, 200),
-        );
+            },
+            forget: true,
+            dropIfClosed: true,
+            namespace: "terminal",
+          });
+        };
+        const fit = () => {
+          // Hidden or not laid out yet: fitting would produce a bogus size.
+          if (!container.offsetWidth || !container.offsetHeight) return false;
+          try {
+            addons.fit.fit();
+          } catch (e) {
+            return false;
+          }
+          return true;
+        };
+        // Fit and always send the size, even if xterm's size didn't change: the PTY may
+        // have been (re)created with a default size (reconnect, server restart).
+        const syncSize = () => {
+          if (fit()) sendSize(true);
+        };
+        const sendSizeDebounced = debounce(() => sendSize(), 200);
+        xterm.onResize(sendSizeDebounced);
 
         // Send input to server
         xterm.onData((message: string) => {
-          fetchSocket("post:terminal-command", {
+          conn.fetch("post:terminal-command", {
             data: {
               command: message,
               terminalId: terminal.id,
             },
             forget: true,
+            // Typing into a disconnected terminal must not run later.
+            dropIfClosed: true,
             namespace: "terminal",
           });
         });
 
-        dispatch({
-          type: "set",
-          payload: { xterm, addons },
-        });
+        setState({ xterm, addons });
 
-        addons.fit.fit();
+        fit();
+        // Once the layout has settled (grid placement, fonts).
+        let settleFrame: number | null = requestAnimationFrame(() => {
+          settleFrame = requestAnimationFrame(() => {
+            settleFrame = null;
+            syncSize();
+          });
+        });
+        // After a reconnect of the same socket.
+        conn.addEventListener("open", syncSize);
+        // When the window comes back (e.g. after sleep or being hidden).
+        const onVisible = () => {
+          if (document.visibilityState === "visible") syncSize();
+        };
+        document.addEventListener("visibilitychange", onVisible);
 
         // ResizeObserver to re-fit when container size changes
         let rafId: number | null = null;
+        let wasHidden = !container.offsetWidth || !container.offsetHeight;
         const resizeObserver = new ResizeObserver(() => {
           if (rafId != null) cancelAnimationFrame(rafId);
           rafId = requestAnimationFrame(() => {
-            addons.fit.fit();
+            rafId = null;
+            const hidden = !container.offsetWidth || !container.offsetHeight;
+            // Becoming visible again: the size may match the old one, send it anyway.
+            if (wasHidden && !hidden) syncSize();
+            else fit();
+            wasHidden = hidden;
           });
         });
         resizeObserver.observe(container);
 
         return () => {
-          dispatch({ type: "reset" });
+          unsubscribe();
+          setState(null);
           resizeObserver.disconnect();
+          if (rafId != null) cancelAnimationFrame(rafId);
+          if (settleFrame != null) cancelAnimationFrame(settleFrame);
+          conn.removeEventListener("open", syncSize);
+          container.removeEventListener("click", onClick);
+          document.removeEventListener("visibilitychange", onVisible);
+          sendSizeDebounced.cancel();
           xterm.dispose();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [projectId, terminal.id]);
+      }, [projectId, terminal.id, conn]);
 
       // Font size changes
       useEffect(() => {
@@ -449,7 +504,7 @@ export const MyTerminal = memo(
         state.xterm.options.fontSize = project.fontSize;
         state.addons.fit.fit();
 
-        fetchSocket(`patch:terminal`, {
+        conn.fetch(`patch:terminal`, {
           data: {
             id: terminal.id,
             projectId,
@@ -463,7 +518,7 @@ export const MyTerminal = memo(
           namespace: "terminal",
           forget: true,
         });
-      }, [project.fontSize, terminal.id, state, projectId]);
+      }, [project.fontSize, terminal.id, state, projectId, conn]);
 
       // Search
       useEffect(() => {
@@ -471,19 +526,20 @@ export const MyTerminal = memo(
         state.addons.search.findNext(searchValue, { incremental: true });
       }, [searchValue, state]);
 
-      const handleSearch = (value: string) => {
-        setCommandQuery(value);
-        setEditorCommand(value);
-      };
-
-      const onSelect = (value: string) => {
-        setEditorCommand(value);
-      };
-
       return (
         <div ref={containerRef} className="terminal-panel">
           <div className="terminal-title-bar">
-            <span className="terminal-title">{terminal.title || "Terminal"}</span>
+            <span className="terminal-title">
+              {connectionLabel && (
+                <span
+                  className={`terminal-connection-badge terminal-connection-badge--${socketState}`}
+                  title={socketState === "open" ? `Connected to ${connectionLabel}` : `${connectionLabel}: ${socketState}`}
+                >
+                  {connectionLabel}
+                </span>
+              )}
+              {terminal.title || "Terminal"}
+            </span>
             <div className="terminal-actions">
               <button title="Reload" onClick={() => executeCommand("restart")}>
                 <BsArrowRepeat />
@@ -500,6 +556,9 @@ export const MyTerminal = memo(
             </div>
           </div>
           <div ref={xtermContainerRef} className="terminal-body" />
+          {connectionLabel && socketState !== "open" && (
+            <div className="terminal-offline-overlay">Reconnecting to {connectionLabel}…</div>
+          )}
 
           {searchBar &&
             xtermContainerRef.current &&
@@ -532,6 +591,7 @@ export const MyTerminal = memo(
               <ShellScriptExecution
                 script={executionScript}
                 terminalId={terminal.id}
+                conn={conn}
                 onClose={() => setExecutionScript(null)}
               />
             )}
@@ -541,27 +601,18 @@ export const MyTerminal = memo(
             onClose={() => setIsCommandEditorVisible(false)}
             title="Type Command Here"
           >
-            <AutoComplete
-              onDropdownVisibleChange={setIsCommandSuggestionOpen}
-              options={(data || []).map((command) => ({ value: command.command }))}
-              open={isCommandSuggestionOpen}
-              value={editorCommand}
-              style={{ width: "100%" }}
-              onSelect={onSelect}
-              onSearch={handleSearch}
-              autoFocus={true}
-            >
-              <Input.TextArea
-                autoSize={{ minRows: 4, maxRows: 25 }}
-                placeholder="Easily enter multiline commands here"
-                className="custom"
-                style={{ height: 50 }}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.shiftKey || (isCommandSuggestionOpen && data?.length))
-                    return;
-                  fetchSocket("post:terminal-command", {
+            {isCommandEditorVisible && (
+              <CommandEditor
+                value={editorCommand}
+                suggestions={(data || []).map((command) => command.command)}
+                onChange={(value, typed) => {
+                  setEditorCommand(value);
+                  if (typed) setCommandQuery(value);
+                }}
+                onSubmit={(command) => {
+                  conn.fetch("post:terminal-command", {
                     data: {
-                      command: editorCommand + "\r\n",
+                      command: command + "\r\n",
                       terminalId: terminal.id,
                     },
                     forget: true,
@@ -569,10 +620,9 @@ export const MyTerminal = memo(
                   });
                   setEditorCommand("");
                   setIsCommandEditorVisible(false);
-                  e.preventDefault();
                 }}
               />
-            </AutoComplete>
+            )}
           </Drawer>
           <Drawer title="Terminal Settings" onClose={() => setIsPatching(false)} open={isPatching}>
             <TerminalSettingsForm terminal={terminal} patchTerminal={patchTerminal} error={error} />

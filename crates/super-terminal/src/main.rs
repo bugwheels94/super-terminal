@@ -1,8 +1,13 @@
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
-#[command(name = "super-terminal", about = "Terminal management server")]
+#[command(
+    name = "super-terminal",
+    about = "Terminal management server",
+    // "1.2.3 (<build hash>)": read by the desktop app to detect a different build.
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("SUPER_TERMINAL_BUILD_HASH"), ")")
+)]
 struct Cli {
     /// Port to listen on
     #[arg(short, long)]
@@ -27,6 +32,26 @@ struct Cli {
     /// Path to UI static files
     #[arg(long)]
     ui: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Start the server in the background unless one is running, then print its status
+    /// as a `ST_RESULT {...}` line (used by the desktop app over SSH).
+    Ensure {
+        /// Port to start on (if not running yet)
+        #[arg(short, long, default_value_t = 3879)]
+        port: u16,
+        /// Replace a running server that is a different build than this binary
+        /// (or an older release without build information).
+        #[arg(long)]
+        replace_other_builds: bool,
+    },
+    /// Stop the background server started by `ensure`.
+    Stop,
 }
 
 #[tokio::main]
@@ -39,6 +64,14 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+
+    match cli.command {
+        Some(Command::Ensure { port, replace_other_builds }) => {
+            std::process::exit(super_terminal::daemon::ensure(port, replace_other_builds).await)
+        }
+        Some(Command::Stop) => std::process::exit(super_terminal::daemon::stop().await),
+        None => {}
+    }
 
     let mut config = super_terminal::Config::load()?;
 
@@ -61,5 +94,8 @@ async fn main() -> Result<()> {
         config.ui_path = Some(ui);
     }
 
-    super_terminal::start_server(config).await
+    super_terminal::daemon::write_state(config.port);
+    let result = super_terminal::start_server(config).await;
+    super_terminal::daemon::remove_state();
+    result
 }

@@ -1,3 +1,4 @@
+pub mod output;
 pub mod process;
 
 use std::collections::HashMap;

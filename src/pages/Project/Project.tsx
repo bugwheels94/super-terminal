@@ -1,28 +1,32 @@
 import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useState } from "react";
 import "xterm/css/xterm.css";
 import { createContext } from "react";
-import WebSocket from "isomorphic-ws";
 import { getTerminalQueryKey, Terminal, useGetTerminals } from "../../services/terminals";
 import {
   usePutProject,
   usePatchProject,
-  getProjectQueryKey,
   Project,
   PatchProjectRequest,
   PostProjectRequest,
   useGetProject,
-  getProjectsQueryKey,
 } from "../../services/project";
 import { MyTerminal } from "../MyTerminal/MyTerminal";
 import "./Project.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { ws } from "../../utils/socket";
+import { pool } from "../../utils/connection";
+import { updateCached } from "../../utils/reactQueryPlus/cache";
+import { useTerminalBroadcasts } from "../../services/terminalBroadcasts";
+import {
+  useConnectionStatuses,
+  useGetConnections,
+  useGetProjectRemotes,
+} from "../../services/connections";
+import { RemoteBroadcasts, RemotePlaceholder, useRemoteTerminals } from "./remoteTerminals";
+import ConnectionsDrawer from "../Connections/ConnectionsDrawer";
 import { useNavigate, useParams } from "react-router-dom";
 
 import ProjectForm from "./Form";
-import Drawer from "../components/Drawer";
 import ShellScriptComponent from "./ShellScript";
-import { AutoComplete } from "antd";
 const ContextMenu = lazy(() => import("./ContextMenu"));
 
 // const Draggable = (({ children }: { children: ReactNode }) => {}) as any
@@ -49,7 +53,6 @@ export const ContextMenuContextProvider = createContext({
   removeAllItems: () => {},
 });
 function Project2() {
-  console.log("Project2 render");
   const { projectSlug = "" } = useParams<"projectSlug">() as {
     projectSlug: string;
     projectId?: number;
@@ -229,8 +232,9 @@ function getGridLayout(total: number) {
     positions,
   };
 }
+const EMPTY_REMOTES: never[] = [];
+
 function ProjectPage({ project, projectId }: { project: Project; projectId: number }) {
-  console.log("ProjectPage render");
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [scriptVisible, setScriptVisible] = useState(false);
   const [mainCommandCounter, setMainCommandCounter] = useState(0);
@@ -242,12 +246,26 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
     },
   });
 
-  const { data: terminals } = useGetTerminals(project.id, {});
+  // Terminal views replay the logs they mount with, so they must mount from a snapshot
+  // taken now, not one cached by an earlier visit (or before a reconnect).
+  const { data: terminals, isFetchedAfterMount: terminalsFresh } = useGetTerminals(project.id, {
+    refetchOnMount: "always",
+  });
+  const { data: remotes, isPending: remotesPending } = useGetProjectRemotes(project.id);
+  const { data: connections } = useGetConnections();
+  const { data: statuses } = useConnectionStatuses();
+  const remoteResults = useRemoteTerminals(remotes || EMPTY_REMOTES);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+
+  useTerminalBroadcasts(pool.local, (terminalProjectId, update) => {
+    updateCached<Terminal[]>(queryClient, getTerminalQueryKey(terminalProjectId), update);
+  });
   const [trueAfterOneSecond, setTrueAfterOneSecond] = useState(false);
   useEffect(() => {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       setTrueAfterOneSecond(true);
     }, 1000);
+    return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
     navigate(`/${project.slug}`, {
@@ -261,135 +279,22 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
   }, [project.slug]);
 
   useEffect(() => {
-    function listener({ detail }: CustomEvent<WebSocket.Data>) {
-      let message: any = {};
-      try {
-        message = JSON.parse(detail as string);
-      } catch (e) {}
-      if (!message.name || !message.name.startsWith("response|")) return;
-
-      // Use replace method with a regular expression
-      const name = message.name.replace(/^response\|/, "");
-
-      switch (name) {
-        case `close:running-projects`: {
-          const projectId = Number(message.data);
-          const oldData = queryClient.getQueryData(["/running-projects", "query"]) as number[];
-          queryClient.setQueryData(
-            ["/running-projects", "query"],
-            oldData.filter((d) => d !== projectId),
-          );
-          break;
-        }
-        case `post:running-projects`: {
-          const projectId = Number(message.data);
-          const oldData = (queryClient.getQueryData(["/running-projects", "query"]) as number[]) || [];
-          queryClient.setQueryData(
-            ["/running-projects", "query"],
-            oldData.includes(projectId) ? oldData : oldData.concat([projectId]),
-          );
-          break;
-        }
-        case "patch:project": {
-          queryClient.setQueryData([getProjectQueryKey(project.id), "query"], message.data);
-          const oldData = queryClient.getQueryData([getProjectsQueryKey(), "query"]) as Project[];
-          queryClient.setQueryData(
-            [getProjectsQueryKey(), "query"],
-            oldData.map((p) => (p.id !== message.data.id ? p : message.data)),
-          );
-          break;
-        }
-        case "delete:project": {
-          queryClient.setQueryData(
-            [getProjectsQueryKey(), "query"],
-            (queryClient.getQueryData([getProjectsQueryKey(), "query"]) as Project[]).filter(
-              (p) => p.id !== message.data,
-            ),
-          );
-          break;
-        }
-        case "post:terminal": {
-          const projectId = Number(message.data.projectId);
-          const oldData = queryClient.getQueryData([getTerminalQueryKey(projectId), "query"]) as Terminal[];
-          queryClient.setQueryData([getTerminalQueryKey(projectId), "query"], [
-            ...oldData,
-            message.data.terminal,
-          ]);
-          break;
-        }
-        case "patch:terminal": {
-          const projectId = Number(message.data.projectId);
-
-          const oldData = queryClient.getQueryData([getTerminalQueryKey(projectId), "query"]) as Terminal[];
-          queryClient.setQueryData(
-            [getTerminalQueryKey(projectId), "query"],
-            oldData.map((terminal) => {
-              if (terminal.id === Number(message.data.terminalId)) {
-                return { ...terminal, ...message.data.terminal };
-              }
-              return terminal;
-            }),
-          );
-          break;
-        }
-        case "delete:terminal": {
-          const projectId = Number(message.data.projectId);
-          const oldData = queryClient.getQueryData([getTerminalQueryKey(projectId), "query"]) as Terminal[];
-          queryClient.setQueryData(
-            [getTerminalQueryKey(projectId), "query"],
-            oldData.filter((terminal) => {
-              if (Number(message.data.terminalId) === terminal.id) {
-                return false;
-              }
-              return true;
-            }),
-          );
-          break;
-        }
-      }
-    }
-    ws.addEventListener("message", listener);
-    return () => {
-      ws.removeEventListener("message", listener);
-    };
-  }, [queryClient, project.id]);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  useEffect(() => {
-    window.addEventListener("keydown", (event) => {
-      // disable ctrol + F
+    const onKeyDown = (event: KeyboardEvent) => {
+      // disable ctrl + F (terminals have their own search)
       if ((event.ctrlKey || event.metaKey) && event.code === "KeyF") return event.preventDefault();
-      // disable browser command pallete
+      // disable browser command palette
       if ((event.ctrlKey || event.metaKey) && event.code === "KeyP" && event.shiftKey) {
         event.preventDefault();
-        // setCommandPaletteOpen(true);
       }
-      // console.log(e);
-    });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const noop = useCallback(() => {}, []);
 
   if (!projectId) return null;
   return (
     <>
-      <Drawer
-        title={"Run Commands"}
-        open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-      >
-        <AutoComplete
-          className="autocomplete"
-          popupClassName="certain-category-search-dropdown"
-          popupMatchSelectWidth={500}
-          options={[
-            { value: "Burns Bay Road", label: "hehe" },
-            { value: "Downing Street", label: "hehe" },
-            { value: "Wall Street", label: "hehe" },
-          ]}
-          size="large"
-        >
-          <input></input>
-        </AutoComplete>
-      </Drawer>
       <ProjectForm
         onOpenChange={setProjectFormOpen}
         open={projectFormOpen}
@@ -406,9 +311,15 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
             setMainCommandCounter={setMainCommandCounter}
             setProjectFormOpen={setProjectFormOpen}
             setScriptVisible={setScriptVisible}
+            setConnectionsOpen={setConnectionsOpen}
+            remotes={remotes || EMPTY_REMOTES}
           />
         </Suspense>
       )}
+      <ConnectionsDrawer open={connectionsOpen} onClose={() => setConnectionsOpen(false)} />
+      {(remotes || EMPTY_REMOTES).map((remote) => (
+        <RemoteBroadcasts key={remote.id} remote={remote} />
+      ))}
       <Suspense>
         <ShellScriptComponent
           projectId={project.id}
@@ -418,15 +329,73 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
       </Suspense>
 
       {(() => {
-        const { templateColumns, templateRows, positions } = getGridLayout(terminals?.length || 0);
+        // Lay out only once both lists are known, so the grid doesn't re-flow on start.
+        if (!terminalsFresh || remotesPending) return null;
+        const items: { key: string; node: ReactNode }[] = [];
+        (terminals || []).forEach((terminal) => {
+          items.push({
+            key: `local:${terminal.id}`,
+            node: (
+              <MyTerminal
+                commandToExecute=""
+                setCommandToExecute={noop}
+                mainCommandCounter={mainCommandCounter}
+                projectId={project.id}
+                project={project}
+                terminal={terminal}
+                conn={pool.local}
+              />
+            ),
+          });
+        });
+        remoteResults.forEach(({ remote, conn, data, fresh }) => {
+          const connection = connections?.find((c) => c.id === remote.connectionId);
+          if (!data || !fresh) {
+            // One tile per terminal it had last time, so the layout doesn't jump on connect.
+            const cached = remote.cachedTerminals?.length ? remote.cachedTerminals : [null];
+            cached.forEach((terminal) => {
+              items.push({
+                key: `remote:${remote.id}:${terminal?.id ?? "pending"}`,
+                node: (
+                  <RemotePlaceholder
+                    remote={remote}
+                    connection={connection}
+                    status={statuses?.[remote.connectionId]}
+                    title={terminal?.title}
+                  />
+                ),
+              });
+            });
+            return;
+          }
+          data.terminals.forEach((terminal) => {
+            items.push({
+              // Generation in the key: after a reconnect the terminal remounts and replays logs.
+              key: `${conn.id}:${terminal.id}:${data.generation}`,
+              node: (
+                <MyTerminal
+                  commandToExecute=""
+                  setCommandToExecute={noop}
+                  mainCommandCounter={mainCommandCounter}
+                  projectId={data.remoteProjectId}
+                  project={project}
+                  terminal={terminal}
+                  conn={conn}
+                  connectionLabel={connection?.name ?? `connection ${remote.connectionId}`}
+                />
+              ),
+            });
+          });
+        });
+        const { templateColumns, templateRows, positions } = getGridLayout(items.length);
         return (
           <div
             className="terminal-grid"
             style={{ gridTemplateColumns: templateColumns, gridTemplateRows: templateRows }}
           >
-            {terminals?.map((terminal, index) => (
+            {items.map((item, index) => (
               <div
-                key={terminal.id}
+                key={item.key}
                 style={{
                   display: "flex",
                   minHeight: 0,
@@ -434,14 +403,7 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
                   gridRow: positions[index].row,
                 }}
               >
-                <MyTerminal
-                  commandToExecute=""
-                  setCommandToExecute={noop}
-                  mainCommandCounter={mainCommandCounter}
-                  projectId={project.id}
-                  project={project}
-                  terminal={terminal}
-                />
+                {item.node}
               </div>
             ))}
           </div>

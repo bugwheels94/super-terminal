@@ -5,26 +5,34 @@ import { Routes, Route, useParams } from 'react-router-dom';
 import Project from './pages/Project/Project';
 import { useEffect, useState } from 'react';
 import { ws } from './utils/socket';
+import ConnectionLoginModal from './pages/Connections/ConnectionLoginModal';
+import { useProjectBroadcasts } from './services/project';
 function ProjectRoute({ wsKey }: { wsKey: number }) {
 	const { projectSlug } = useParams<'projectSlug'>();
 	return <Project key={`${wsKey}-${projectSlug}`} />;
 }
 
 function App() {
-	console.log('App render');
 	const [key, setKey] = useState(0);
+	useProjectBroadcasts();
+	// After the local server connection comes back, remount the project so it rejoins its
+	// broadcast group, reloads terminals (respawned if the server restarted) and replays logs.
 	useEffect(() => {
 		let firstOpen = true;
-		ws.addEventListener('open', () => {
+		const onOpen = () => {
 			if (!firstOpen) setKey((k) => k + 1);
 			firstOpen = false;
-			// window.location.reload();
-		});
+		};
+		ws.addEventListener('open', onOpen);
+		return () => ws.removeEventListener('open', onOpen);
 	}, []);
 	return (
-		<Routes>
-			<Route path="/:projectSlug?" element={<ProjectRoute wsKey={key} />} />
-		</Routes>
+		<>
+			<ConnectionLoginModal />
+			<Routes>
+				<Route path="/:projectSlug?" element={<ProjectRoute wsKey={key} />} />
+			</Routes>
+		</>
 	);
 }
 

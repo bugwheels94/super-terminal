@@ -7,6 +7,7 @@ use crate::pty::process::{kill_project_ptys, running_project_ids};
 use crate::ws::protocol::{WsBroadcast, WsResponse};
 
 use super::AppState;
+use crate::ws::params::{req_i64, req_id};
 
 const DEFAULT_THEME: &str = r##"{"name":"Breeze","black":"#31363b","red":"#ed1515","green":"#11d116","yellow":"#f67400","blue":"#1d99f3","purple":"#9b59b6","cyan":"#1abc9c","white":"#eff0f1","brightBlack":"#7f8c8d","brightRed":"#c0392b","brightGreen":"#1cdc9a","brightYellow":"#fdbc4b","brightBlue":"#3daee9","brightPurple":"#8e44ad","brightCyan":"#16a085","brightWhite":"#fcfcfc","background":"#31363b","foreground":"#eff0f1","selectionBackground":"#eff0f1","cursorColor":"#eff0f1"}"##;
 
@@ -75,7 +76,7 @@ pub async fn handle(
         }
 
         "get:project" => {
-            let id = data.as_i64().unwrap_or(0);
+            let id = req_id(data)?;
             let project = queries::get_project(&state.pool, id).await?;
 
             // Join client to project group
@@ -90,10 +91,7 @@ pub async fn handle(
         }
 
         "patch:project" => {
-            let id = data
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let id = req_i64(data, "id")?;
             let updates = data.get("project").cloned().unwrap_or(json!({}));
 
             match queries::update_project(&state.pool, id, &updates).await {
@@ -120,7 +118,7 @@ pub async fn handle(
         }
 
         "delete:project" => {
-            let id = data.as_i64().unwrap_or(0);
+            let id = req_id(data)?;
             kill_project_ptys(id, &state.pty_map);
             queries::delete_project(&state.pool, id).await?;
 
@@ -136,7 +134,7 @@ pub async fn handle(
         }
 
         "close:running-projects" => {
-            let id = data.as_i64().unwrap_or(0);
+            let id = req_id(data)?;
             kill_project_ptys(id, &state.pty_map);
 
             let broadcast = WsBroadcast::new("response|close:running-projects", json!(id));
@@ -164,18 +162,13 @@ pub async fn handle(
         }
 
         "delete:project-logs" => {
-            let project_id = data
-                .get("projectId")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let project_id = req_i64(data, "projectId")?;
             if let Err(e) = queries::delete_project_logs(&state.pool, project_id).await {
                 error!("Failed to delete project logs: {}", e);
             }
         }
 
-        _ => {
-            error!("Unknown project route: {}", name);
-        }
+        _ => anyhow::bail!("Unknown project route: {name}"),
     }
 
     Ok(())

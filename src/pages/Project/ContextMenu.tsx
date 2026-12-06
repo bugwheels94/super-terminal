@@ -1,5 +1,5 @@
 import { useState, useRef, useContext, useEffect, useMemo, ReactNode, forwardRef } from 'react';
-import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder } from 'react-icons/bs';
+import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder, BsHddNetwork } from 'react-icons/bs';
 import { useNavigate } from 'react-router-dom';
 import {
 	useGetProjects,
@@ -9,7 +9,7 @@ import {
 	useDeleteProject,
 } from '../../services/project';
 import { usePostTerminal } from '../../services/terminals';
-import { Modal } from 'antd';
+import { ProjectRemote, createRemoteTerminal, useGetConnections } from '../../services/connections';
 import React from 'react';
 import { ContextMenuContextConsumer, ContextMenuContextProvider, Coordinates, ItemType } from './Project';
 
@@ -20,12 +20,17 @@ function ContextMenu({
 	setMainCommandCounter,
 	setProjectFormOpen,
 	setScriptVisible,
+	setConnectionsOpen,
+	remotes,
 }: {
 	project: Project;
 	setMainCommandCounter: React.Dispatch<React.SetStateAction<number>>;
 	setProjectFormOpen: React.Dispatch<React.SetStateAction<boolean>>;
 	setScriptVisible: React.Dispatch<React.SetStateAction<boolean>>;
+	setConnectionsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+	remotes: ProjectRemote[];
 }) {
+	const { data: connections } = useGetConnections();
 	const navigate = useNavigate();
 	const { data: projects } = useGetProjects();
 
@@ -49,6 +54,29 @@ function ContextMenu({
 					title: 'New Terminal',
 					icon: <BsPlusLg style={{ verticalAlign: 'middle' }} />,
 					onClick: () => postTerminal({}),
+				},
+				{
+					title: 'New Remote Terminal',
+					icon: <BsHddNetwork style={{ verticalAlign: 'middle' }} />,
+					placeholder: 'No connections yet. Use "Manage Connections".',
+					children: (connections || []).map((connection) => ({
+						key: `connection-${connection.id}`,
+						title: `${connection.name} (${connection.type.toUpperCase()})`,
+						icon: <BsHddNetwork style={{ verticalAlign: 'middle' }} />,
+						onClick: () => {
+							createRemoteTerminal(
+								project.id,
+								connection.id,
+								remotes.find((r) => r.connectionId === connection.id)
+							).catch((e) => console.error('Failed to create remote terminal', e));
+						},
+					})),
+					onClick: () => {},
+				},
+				{
+					title: 'Manage Connections',
+					icon: <BsHddNetwork style={{ verticalAlign: 'middle' }} />,
+					onClick: () => setConnectionsOpen(true),
 				},
 				{
 					title: 'Project Settings',
@@ -134,6 +162,9 @@ function ContextMenu({
 			runningProjects,
 			projects,
 			postTerminal,
+			connections,
+			remotes,
+			setConnectionsOpen,
 			deleteProjectRunningStatus,
 			navigate,
 			project.id,
@@ -235,7 +266,6 @@ function ManageProject({
 	const { mutate: deleteProjectRunningStatus } = useDeleteProjectRunningStatus(project.id, {
 		onSuccess: () => {},
 	});
-	const [isModalOpen, setIsModalOpen] = useState(false);
 	const navigate = useNavigate();
 	//* reloading cause the context menu is not behaving */
 	return (
@@ -260,23 +290,13 @@ function ManageProject({
 				<div
 					className="list-item"
 					onClick={() => {
-						setIsModalOpen(true);
 						hideContextMenu();
+						if (window.confirm(`Are you sure you want to delete the project "${project.slug}"?`)) mutate();
 					}}
 				>
 					Delete
 				</div>
 			)}
-
-			<Modal
-				open={isModalOpen}
-				title="Are you sure you want to delete the project？"
-				onCancel={() => setIsModalOpen(false)}
-				onOk={() => {
-					mutate();
-					setIsModalOpen(false);
-				}}
-			></Modal>
 		</>
 	);
 }
