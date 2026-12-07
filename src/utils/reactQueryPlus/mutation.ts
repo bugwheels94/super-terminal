@@ -33,10 +33,9 @@ export const useMutationPlus = <
   const result = useMutation<PromiseResolutionData, TError, SentVariables, TContext>({
     mutationKey: (Array.isArray(queryKey) ? queryKey : [queryKey]) as MutationKey,
     mutationFn,
-    retry: (_, error) => {
-      if (error.status >= 300 && error.status <= 500) return false;
-      return true;
-    },
+    // Never retry by default: a request that timed out may still have run on the server
+    // (running a script, creating something), so a retry would do it again.
+    retry: false,
     ...reactMutationOptions,
   });
   useEffect(() => {

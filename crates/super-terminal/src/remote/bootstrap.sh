@@ -14,6 +14,7 @@ REINSTALL=__REINSTALL__
 # matching release (e.g. a dev build) doesn't download on every connect.
 INSTALL_MARKER="$HOME/.config/super-terminal/install-attempt"
 INSTALLER_URL=https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh
+RELEASES_URL=https://github.com/bugwheels94/super-terminal/releases
 
 stage() { echo "ST_STAGE $*"; }
 fail() { echo "ST_ERROR $*"; exit 1; }
@@ -55,12 +56,46 @@ download() {
 	fi
 }
 
+# Tag of the latest release ("v1.2.3"), from where github.com redirects /releases/latest.
+# Not the GitHub API: it allows 60 requests an hour per IP, which hosts sharing an
+# outbound address (dev boxes behind NAT) easily use up.
+latest_tag() {
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES_URL/latest" 2>/dev/null
+	else
+		wget -q -S --max-redirect=0 -O /dev/null "$RELEASES_URL/latest" 2>&1 | sed -n 's/^ *Location: *//p'
+	fi | sed -n 's#.*/tag/\([^/[:space:]]*\).*#\1#p' | head -n 1
+}
+
+# Run the downloaded installer, pinned to release $1 if given. Its last output line is
+# kept for the error message: the login terminal's output is gone once we give up.
+run_installer() {
+	if [ -n "$1" ]; then
+		out=$(echo "$installer" | VERSION="$1" sh 2>&1)
+	else
+		out=$(echo "$installer" | sh 2>&1)
+	fi
+	status=$?
+	echo "$out"
+	INSTALL_ERROR=$(echo "$out" | grep -v '^[[:space:]]*$' | tail -n 1)
+	return $status
+}
+
+# Install the latest release (the install command from the README).
+install_latest() {
+	run_installer "$(latest_tag)" || fail "Installing super-terminal-headless failed: $INSTALL_ERROR"
+}
+
 install_bin() {
 	[ "$AUTO_INSTALL" = 1 ] || fail "super-terminal-headless is not installed on $(hostname) and auto-install is off"
 	stage "Installing super-terminal-headless"
 	installer=$(download "$INSTALLER_URL") || fail "Could not download the installer (curl or wget with internet access is required)"
-	# Prefer the version matching this app; fall back to the latest release.
-	echo "$installer" | VERSION="v$VERSION" sh || echo "$installer" | sh || fail "Installing super-terminal-headless failed"
+	# Prefer the version matching this app; fall back to the latest release. Dev builds
+	# keep the placeholder version 0.1.0 (CI sets the real one), which has no release.
+	if [ "$VERSION" != 0.1.0 ] && run_installer "v$VERSION"; then
+		return 0
+	fi
+	install_latest
 }
 
 # Stop the running server: newer builds via their state file, older releases (no
@@ -81,7 +116,7 @@ if [ "$REINSTALL" = 1 ]; then
 	stage "Reinstalling super-terminal-headless"
 	echo "Running: curl -fsSL $INSTALLER_URL | sh"
 	installer=$(download "$INSTALLER_URL") || fail "Could not download the installer (curl or wget with internet access is required)"
-	echo "$installer" | sh || fail "Installing super-terminal-headless failed"
+	install_latest
 	BIN=$(find_bin) || fail "super-terminal-headless was installed but cannot be found"
 	# Don't auto-update again for this app build.
 	echo "$EXPECTED_BUILD" >"$INSTALL_MARKER"

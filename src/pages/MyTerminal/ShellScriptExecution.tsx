@@ -32,7 +32,7 @@ export const ShellScriptExecution = ({
 	onClose: (v: boolean) => void;
 	conn: Connection;
 }) => {
-	const { mutateAsync } = usePostProjectScriptExecution(terminalId, script.id);
+	const { mutate } = usePostProjectScriptExecution(terminalId, script.id);
 	const [values, setValues] = useState<Record<string, string>>(() => initialValues(script));
 
 	// Unfilled parameters stay visible as {{name}} in the preview.
@@ -48,7 +48,7 @@ export const ShellScriptExecution = ({
 			onSubmit={(e) => {
 				e.preventDefault();
 				if (conn.isLocal) {
-					mutateAsync(values);
+					mutate(values);
 				} else {
 					// Scripts are stored locally; a remote terminal just receives the rendered text.
 					conn.fetch('post:terminal-command', {

@@ -128,6 +128,12 @@ pub async fn handle(
                 newline
             );
             write_to_pty(terminal_id, &command, &state.pty_map)?;
+            // The client waits for this; without it the request timed out and was retried,
+            // running the script again every time.
+            let response = WsResponse::ok_empty(msg_id);
+            state
+                .broadcaster
+                .send_to_client(client_id, &response.to_json());
         }
 
         "patch:script" => {

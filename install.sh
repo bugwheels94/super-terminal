@@ -35,21 +35,16 @@ if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   exit 1
 fi
 
+ASSET="super-terminal-headless-${TARGET}.tar.gz"
 if [ -n "${VERSION:-}" ]; then
   LATEST="$VERSION"
-elif command -v curl >/dev/null 2>&1; then
-  LATEST=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
+  URL="https://github.com/$REPO/releases/download/$LATEST/$ASSET"
 else
-  LATEST=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | sed 's/.*"tag_name": *"//;s/".*//')
+  # github.com redirects this to the latest release's file. Not the GitHub API: it
+  # allows 60 requests an hour per IP, easily used up by hosts sharing an address.
+  LATEST="latest"
+  URL="https://github.com/$REPO/releases/latest/download/$ASSET"
 fi
-
-if [ -z "$LATEST" ]; then
-  echo "Error: could not determine latest version"
-  exit 1
-fi
-
-ASSET="super-terminal-headless-${TARGET}.tar.gz"
-URL="https://github.com/$REPO/releases/download/$LATEST/$ASSET"
 
 echo "Installing $BINARY_NAME $LATEST for $TARGET..."
 
@@ -57,9 +52,9 @@ TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$URL" -o "$TMPDIR/$ASSET"
+  curl -fsSL "$URL" -o "$TMPDIR/$ASSET" || { echo "Error: could not download $URL"; exit 1; }
 else
-  wget -qO "$TMPDIR/$ASSET" "$URL"
+  wget -qO "$TMPDIR/$ASSET" "$URL" || { echo "Error: could not download $URL"; exit 1; }
 fi
 
 tar xzf "$TMPDIR/$ASSET" -C "$TMPDIR"
