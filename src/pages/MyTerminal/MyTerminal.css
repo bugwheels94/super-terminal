@@ -109,4 +109,38 @@
 	font-size: 13px;
 	z-index: 50;
 	pointer-events: none;
+	flex-direction: column;
+	gap: 10px;
+}
+.terminal-offline-overlay button {
+	pointer-events: auto;
+	padding: 4px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.5);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.12);
+	color: #fff;
+	font-size: 12px;
+	cursor: pointer;
+}
+.terminal-offline-overlay button:hover {
+	background: rgba(255, 255, 255, 0.25);
+}
+
+.terminal-drop-overlay {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 22px;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 1rem;
+	text-align: center;
+	background: rgba(29, 153, 243, 0.25);
+	border: 2px dashed #3daee9;
+	color: #fff;
+	font-size: 13px;
+	z-index: 60;
+	pointer-events: none;
 }

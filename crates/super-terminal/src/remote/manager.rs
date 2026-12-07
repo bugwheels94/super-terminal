@@ -10,7 +10,7 @@ use portable_pty::{MasterPty, PtySize};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::SqlitePool;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tracing::{info, warn};
 
 use super::http::host_for_url;
@@ -188,8 +188,16 @@ impl RemoteManager {
 
     /// Explicit connect (user action, settings change, reinstall): also re-enables
     /// automatic reconnects.
+    /// When it is already running, a wait before the next attempt ends now.
     pub async fn connect(self: &Arc<Self>, id: i64) -> Result<ConnectionStatus> {
-        self.state().unblock(id);
+        {
+            let mut state = self.state();
+            state.unblock(id);
+            // Only wakes a supervisor that is waiting; one mid-attempt carries on.
+            if let Some(supervisor) = state.supervisor(id) {
+                supervisor.wake.notify_waiters();
+            }
+        }
         self.start(id).await
     }
 
@@ -214,7 +222,9 @@ impl RemoteManager {
         let (stop_tx, stop_rx) = watch::channel(false);
         let login = Arc::new(LoginPty::default());
         let target = Arc::new(Mutex::new(None));
-        let supervisor = Supervisor { instance, stop: stop_tx, login: login.clone(), target: target.clone() };
+        let wake = Arc::new(Notify::new());
+        let supervisor =
+            Supervisor { instance, stop: stop_tx, login: login.clone(), target: target.clone(), wake: wake.clone() };
         if self.state().start(id, supervisor).is_err() {
             return Ok(self.status(id)); // started concurrently
         }
@@ -223,8 +233,8 @@ impl RemoteManager {
         let mgr = self.clone();
         tokio::spawn(async move {
             match spec {
-                ConnectionSpec::Ssh(spec) => super::ssh::run(mgr.clone(), instance, id, spec, login, target, stop_rx).await,
-                ConnectionSpec::Http(spec) => run_http(mgr.clone(), instance, id, spec, target, stop_rx).await,
+                ConnectionSpec::Ssh(spec) => super::ssh::run(mgr.clone(), instance, id, spec, login, target, stop_rx, wake).await,
+                ConnectionSpec::Http(spec) => run_http(mgr.clone(), instance, id, spec, target, stop_rx, wake).await,
             }
             mgr.state().supervisor_exited(id, instance);
         });
@@ -373,13 +383,14 @@ pub(crate) fn port_is_free(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
-/// Wait for `duration`, returning false if a stop was requested meanwhile.
-pub(crate) async fn sleep_or_stop(duration: Duration, stop: &mut watch::Receiver<bool>) -> bool {
+/// Wait for `duration` (or until woken), returning false if a stop was requested meanwhile.
+pub(crate) async fn sleep_or_stop(duration: Duration, stop: &mut watch::Receiver<bool>, wake: &Notify) -> bool {
     if *stop.borrow() {
         return false;
     }
     tokio::select! {
         _ = tokio::time::sleep(duration) => !*stop.borrow(),
+        _ = wake.notified() => !*stop.borrow(),
         _ = stop.changed() => false,
     }
 }
@@ -393,6 +404,7 @@ async fn run_http(
     spec: HttpSpec,
     target: Arc<Mutex<Option<Target>>>,
     mut stop: watch::Receiver<bool>,
+    wake: Arc<Notify>,
 ) {
     let report = |update: StatusUpdate| mgr.report(id, Reporter::Supervisor(instance), update);
     let HttpSpec { target: server, token } = spec;
@@ -418,7 +430,7 @@ async fn run_http(
             }
         };
         report(http_status(health, accepted, cookie.is_some()));
-        if !sleep_or_stop(Duration::from_secs(5), &mut stop).await {
+        if !sleep_or_stop(Duration::from_secs(5), &mut stop, &wake).await {
             break;
         }
     }
@@ -443,6 +455,28 @@ fn http_status(health: Result<super::http::Health>, accepted: bool, has_password
 mod tests {
     use super::super::http::Health;
     use super::*;
+
+    #[tokio::test]
+    async fn waits_end_early_when_woken_or_stopped() {
+        let (stop_tx, mut stop) = watch::channel(false);
+        let wake = Arc::new(Notify::new());
+        let started = std::time::Instant::now();
+        let waker = wake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            waker.notify_waiters();
+        });
+        assert!(sleep_or_stop(Duration::from_secs(30), &mut stop, &wake).await);
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // A wake with nobody waiting is not kept for a later wait.
+        wake.notify_waiters();
+        assert!(sleep_or_stop(Duration::from_millis(30), &mut stop, &wake).await);
+        assert!(started.elapsed() >= Duration::from_millis(50));
+
+        stop_tx.send(true).unwrap();
+        assert!(!sleep_or_stop(Duration::from_secs(30), &mut stop, &wake).await);
+    }
 
     fn health(build: Option<&str>) -> Result<Health> {
         Ok(Health { version: Some("1.0".into()), build: build.map(String::from), port: None, pid: None })

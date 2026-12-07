@@ -15,6 +15,18 @@ function ProjectRoute({ wsKey }: { wsKey: number }) {
 function App() {
 	const [key, setKey] = useState(0);
 	useProjectBroadcasts();
+	// A file dropped outside a terminal would make the page navigate to it.
+	useEffect(() => {
+		const ignore = (e: DragEvent) => {
+			if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+		};
+		window.addEventListener('dragover', ignore);
+		window.addEventListener('drop', ignore);
+		return () => {
+			window.removeEventListener('dragover', ignore);
+			window.removeEventListener('drop', ignore);
+		};
+	}, []);
 	// After the local server connection comes back, remount the project so it rejoins its
 	// broadcast group, reloads terminals (respawned if the server restarted) and replays logs.
 	useEffect(() => {

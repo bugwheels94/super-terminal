@@ -206,6 +206,29 @@ pub async fn handle(
             write_to_pty(terminal_id, command, &state.pty_map)?;
         }
 
+        // A chunk of a file dropped on a terminal (see `uploads`); the reply to the
+        // last one has the stored file's path.
+        "post:terminal-upload" => {
+            use base64::Engine;
+            let text = |field: &str| {
+                data.get(field)
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| anyhow::anyhow!("Missing {field}"))
+            };
+            let offset = u64::try_from(req_i64(data, "offset")?)?;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(text("data")?)?;
+            let chunk = crate::uploads::Chunk {
+                id: text("id")?,
+                name: text("name")?,
+                offset,
+                bytes: &bytes,
+                last: data.get("last").and_then(|v| v.as_bool()).unwrap_or(false),
+            };
+            let path = crate::uploads::append(&crate::uploads::dir(), chunk).await?;
+            let response = WsResponse::ok(msg_id, json!({ "path": path }));
+            state.broadcaster.send_to_client(client_id, &response.to_json());
+        }
+
         "get:terminal-commands" => {
             let query = data.as_str().unwrap_or("");
             let results = queries::search_commands(&state.pool, query).await?;

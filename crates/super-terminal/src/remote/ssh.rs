@@ -187,6 +187,7 @@ impl LoginWatch {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run(
     mgr: Arc<RemoteManager>,
     instance: u64,
@@ -195,6 +196,7 @@ pub(crate) async fn run(
     login: Arc<LoginPty>,
     target: Arc<Mutex<Option<Target>>>,
     mut stop: watch::Receiver<bool>,
+    wake: Arc<tokio::sync::Notify>,
 ) {
     let report = |update: StatusUpdate| mgr.report(id, Reporter::Supervisor(instance), update);
 
@@ -299,7 +301,7 @@ pub(crate) async fn run(
             }
             Next::Retry { after, message } => {
                 report(StatusUpdate::new(ConnState::Reconnecting).message(message));
-                if !after.is_zero() && !sleep_or_stop(after, &mut stop).await {
+                if !after.is_zero() && !sleep_or_stop(after, &mut stop, &wake).await {
                     break;
                 }
             }

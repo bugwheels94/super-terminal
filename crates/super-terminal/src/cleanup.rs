@@ -8,6 +8,9 @@ use crate::history;
 
 /// Start background cleanup tasks.
 pub fn start(pool: SqlitePool) {
+    // Files dropped on terminals are kept for a day.
+    crate::uploads::start_cleanup();
+
     // Log archival every 4 hours
     let pool_cleanup = pool.clone();
     tokio::spawn(async move {

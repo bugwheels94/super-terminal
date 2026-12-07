@@ -183,24 +183,13 @@ function ContextMenu({
 		const onContextMenu = function (e: Coordinates) {
 			if (!reff.current) return;
 			const { width, height } = getWindowDimensions();
-
-			if (width - e.x > reff.current.offsetWidth) {
-				if (height - e.y > reff.current.offsetHeight) {
-					setContextMenuPosition({ left: e.x, top: e.y });
-					return;
-				} else {
-					setContextMenuPosition({ left: e.x, top: e.y - reff.current.offsetHeight });
-					return;
-				}
-			} else {
-				if (height - e.y > reff.current.offsetHeight) {
-					setContextMenuPosition({ left: e.x - reff.current.offsetWidth, top: e.y });
-					return;
-				} else {
-					setContextMenuPosition({ left: e.x - reff.current.offsetWidth, top: e.y - reff.current.offsetHeight });
-					return;
-				}
-			}
+			const { offsetWidth, offsetHeight } = reff.current;
+			// Open towards where there's room; never past the window's top or left edge
+			// (a menu taller than the space above the click used to open off screen).
+			setContextMenuPosition({
+				left: width - e.x > offsetWidth ? e.x : Math.max(0, e.x - offsetWidth),
+				top: height - e.y > offsetHeight ? e.y : Math.max(0, e.y - offsetHeight),
+			});
 		};
 		onContextMenu(contextMenuContextConsumer.coordinates);
 		return () => {};

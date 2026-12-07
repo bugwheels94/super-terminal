@@ -19,6 +19,8 @@ pub(crate) struct Supervisor {
     pub stop: watch::Sender<bool>,
     pub login: Arc<LoginPty>,
     pub target: Arc<Mutex<Option<Target>>>,
+    /// Ends a wait between attempts early (the user asked to reconnect now).
+    pub wake: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
@@ -219,6 +221,7 @@ mod tests {
     fn supervisor(instance: u64) -> Supervisor {
         Supervisor {
             instance,
+            wake: Default::default(),
             stop: watch::channel(false).0,
             login: Arc::new(LoginPty::default()),
             target: Arc::new(Mutex::new(None)),

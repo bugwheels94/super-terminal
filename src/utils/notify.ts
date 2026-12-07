@@ -25,13 +25,22 @@ function container() {
 }
 
 export function showError(message: string) {
+	show(message, '#e5534b', TOAST_MS);
+}
+
+/** Short confirmation ("Copied 12 lines"). */
+export function showInfo(message: string) {
+	show(message, '#3daee9', 2500);
+}
+
+function show(message: string, accent: string, ms: number) {
 	const toast = document.createElement('div');
 	toast.setAttribute('role', 'alert');
 	toast.textContent = message;
 	Object.assign(toast.style, {
 		background: '#2b2b2b',
 		color: '#fff',
-		borderLeft: '4px solid #e5534b',
+		borderLeft: `4px solid ${accent}`,
 		borderRadius: '6px',
 		padding: '10px 14px',
 		font: '13px system-ui, sans-serif',
@@ -40,7 +49,7 @@ export function showError(message: string) {
 	});
 	toast.onclick = () => toast.remove();
 	container().appendChild(toast);
-	setTimeout(() => toast.remove(), TOAST_MS);
+	setTimeout(() => toast.remove(), ms);
 }
 
 /** `.catch(reportError("Could not connect"))`: log the error and show it. */

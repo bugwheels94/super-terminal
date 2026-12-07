@@ -77,6 +77,11 @@ pub fn spawn_pty(
 
     env.insert("TERM".to_string(), "xterm-256color".to_string());
 
+    // Hooks that mark prompts and command output (jump between commands, copy output).
+    let integration = super::shell_integration::launch(&shell_path, &env);
+    cmd.args(&integration.args);
+    env.extend(integration.env);
+
     for (k, v) in &env {
         cmd.env(k, v);
     }

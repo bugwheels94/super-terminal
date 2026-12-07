@@ -19,6 +19,9 @@ fn open_window<R: tauri::Runtime, M: tauri::Manager<R>>(manager: &M, url: &str) 
     .title("Super Terminal")
     .inner_size(1200.0, 800.0)
     .min_inner_size(800.0, 600.0)
+    // Let the page handle dropped files (files dropped on a terminal are uploaded);
+    // Tauri's own handler would take them before the page sees them.
+    .disable_drag_drop_handler()
     .build()?;
     Ok(())
 }

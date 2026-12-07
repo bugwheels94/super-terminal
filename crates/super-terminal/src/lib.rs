@@ -8,6 +8,7 @@ pub mod pty;
 pub mod remote;
 pub(crate) mod utf8;
 pub mod server;
+pub mod uploads;
 pub mod ws;
 
 pub use config::Config;

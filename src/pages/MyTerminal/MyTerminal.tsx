@@ -24,21 +24,46 @@ import {
 import { ITheme, Terminal as XTerm } from "xterm";
 import { useState } from "react";
 import { Project } from "../../services/project";
+import { connectConnection } from "../../services/connections";
 import { createPortal } from "react-dom";
-import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown } from "react-icons/bs";
+import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown, BsChevronUp, BsChevronDown, BsClipboard } from "react-icons/bs";
 import { FiCopy } from "react-icons/fi";
 import { ShellScript, useGetProjectScripts } from "../../services/shellScript";
 import { ShellScriptExecution } from "./ShellScriptExecution";
 import { ContextMenuContextProvider, ItemType } from "../Project/Project";
 import { hasSomeParentTheClass } from "../../utils/dom";
 import { Drawer } from "../components/Drawer";
+import { CommandMarks, trackCommands } from "../../utils/commandMarks";
+import { reportError, showInfo } from "../../utils/notify";
+import { shellQuote, uploadFile } from "../../utils/upload";
 
+/** Copy without the clipboard API too (it needs a secure page: not plain http on a LAN). */
 function copyText(text: string) {
-  if (navigator?.clipboard?.writeText) {
-    navigator.clipboard.writeText(text);
-  } else if (document.execCommand) {
+  const fallback = () => {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
     document.execCommand("copy");
-  }
+    area.remove();
+  };
+  if (navigator?.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback);
+  else fallback();
+}
+
+const NO_MARKS =
+  "No commands are marked in this terminal yet. zsh, bash and fish mark them once the terminal is started or reloaded with this version.";
+
+/** Buffer line under a mouse position, if it's over the terminal's text. */
+function lineAt(xterm: XTerm, container: HTMLElement | null, clientY: number) {
+  const screen = container?.querySelector(".xterm-screen");
+  if (!screen) return undefined;
+  const rect = screen.getBoundingClientRect();
+  const row = Math.floor((clientY - rect.top) / (rect.height / xterm.rows));
+  if (row < 0 || row >= xterm.rows) return undefined;
+  return xterm.buffer.active.viewportY + row;
 }
 
 function convertToITheme(theme?: ITheme) {
@@ -153,6 +178,11 @@ export const MyTerminal = memo(
       const [isPatching, setIsPatching] = useState(false);
       const { mutate: patchTerminal, error } = usePatchTerminal(projectId, terminal.id, {}, conn);
       const [socketState] = useSocketState(conn);
+      /** Skip the waits between attempts: the ssh connection's (server) and this socket's. */
+      const reconnectNow = useCallback(() => {
+        if (!conn.isLocal) connectConnection(Number(conn.id)).catch(reportError("Could not reconnect"));
+        conn.reconnectNow();
+      }, [conn]);
 
       const [editorCommand, setEditorCommand] = useState("");
       const [searchValue, setSearchValue] = useState("");
@@ -214,9 +244,84 @@ export const MyTerminal = memo(
         }
       }, [commandToExecute, executeCommand, setCommandToExecute]);
 
+      const stateRef = useRef<{ xterm: XTerm; addons: Addons; marks: CommandMarks } | null>(null);
+      /** Buffer line that was right-clicked: "Copy command output" copies that command. */
+      const contextLineRef = useRef<number | undefined>(undefined);
+      const commandAction = useCallback((action: "previous" | "next" | "copy") => {
+        const current = stateRef.current;
+        if (!current) return;
+        const { xterm, marks } = current;
+        xterm.focus();
+        if (!marks.active()) return showInfo(NO_MARKS);
+        if (action === "previous") {
+          if (!marks.previous()) showInfo("No earlier command");
+        } else if (action === "next") {
+          marks.next();
+        } else {
+          const output = marks.outputAt(contextLineRef.current);
+          if (!output) return showInfo("No command output here");
+          if (!output.text) return showInfo("That command printed nothing");
+          copyText(output.text);
+          const lines = output.text.split("\n").length;
+          showInfo(`Copied command output (${lines} line${lines === 1 ? "" : "s"})`);
+        }
+      }, []);
+
+      // Files dropped on the terminal: upload them to its server, paste their paths.
+      const [dropping, setDropping] = useState(false);
+      const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+      const onDragOver = (e: React.DragEvent) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropping(true);
+      };
+      const onDragLeave = (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      };
+      const onDrop = (e: React.DragEvent) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        setDropping(false);
+        // Folders arrive as files too (that can't be read): leave them out.
+        const items = Array.from(e.dataTransfer.items).filter((item) => item.kind === "file");
+        const isFolder = (i: number) => !!items[i]?.webkitGetAsEntry?.()?.isDirectory;
+        const all = Array.from(e.dataTransfer.files);
+        const files = all.filter((_, i) => !isFolder(i));
+        if (files.length < all.length) showInfo("Folders can't be dropped, only files");
+        if (!files.length) return;
+        const total = files.reduce((sum, f) => sum + f.size, 0);
+        if (total > 5 * 1024 * 1024) showInfo(`Uploading ${files.length === 1 ? files[0].name : `${files.length} files`}…`);
+        (async () => {
+          const paths: string[] = [];
+          for (const file of files) paths.push(await uploadFile(conn, file));
+          const current = stateRef.current;
+          if (!current) return;
+          // Like dropping a file on a native terminal: the paths as pasted text.
+          current.xterm.paste(paths.map(shellQuote).join(" ") + " ");
+          current.xterm.focus();
+        })().catch(reportError("Could not upload the file"));
+      };
+
       const data2 = useMemo(
         () =>
           [
+            {
+              heading: "Commands",
+              title: "Go to previous command",
+              icon: <BsChevronUp style={{ verticalAlign: "middle" }} />,
+              onClick: () => commandAction("previous"),
+            },
+            {
+              title: "Go to next command",
+              icon: <BsChevronDown style={{ verticalAlign: "middle" }} />,
+              onClick: () => commandAction("next"),
+            },
+            {
+              title: "Copy command output",
+              icon: <BsClipboard style={{ verticalAlign: "middle" }} />,
+              onClick: () => commandAction("copy"),
+            },
             {
               heading: "Terminal Actions",
               title: "Reload Terminal",
@@ -249,17 +354,19 @@ export const MyTerminal = memo(
               placeholder: "Please create a shell script first.",
             },
           ] as ItemType[],
-        [projectScripts],
+        [projectScripts, commandAction],
       );
 
       const contextMenuContextProvider = useContext(ContextMenuContextProvider);
-      const [state, setState] = useState<{ xterm: XTerm; addons: Addons } | null>(null);
+      const [state, setState] = useState<{ xterm: XTerm; addons: Addons; marks: CommandMarks } | null>(null);
+      stateRef.current = state;
 
       // Context menu on right-click
       useEffect(() => {
         if (!state || !containerRef.current) return;
         const el = containerRef.current;
-        const temp = () => {
+        const temp = (e: MouseEvent) => {
+          contextLineRef.current = lineAt(state.xterm, xtermContainerRef.current, e.clientY);
           contextMenuContextProvider.addItems(data2, "child");
         };
         el.addEventListener("contextmenu", temp, true);
@@ -369,6 +476,8 @@ export const MyTerminal = memo(
           scrollback: project.scrollback || 1000,
           theme: convertToITheme(project.terminalTheme),
         });
+        // Before any output is written, so restored logs bring their marks back.
+        const marks = trackCommands(xterm);
 
         // Click handler for command editor
         const onClick = (e: MouseEvent) => {
@@ -449,7 +558,7 @@ export const MyTerminal = memo(
           });
         });
 
-        setState({ xterm, addons });
+        setState({ xterm, addons, marks });
 
         fit();
         // Once the layout has settled (grid placement, fonts).
@@ -493,6 +602,7 @@ export const MyTerminal = memo(
           container.removeEventListener("click", onClick);
           document.removeEventListener("visibilitychange", onVisible);
           sendSizeDebounced.cancel();
+          marks.dispose();
           xterm.dispose();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -527,7 +637,13 @@ export const MyTerminal = memo(
       }, [searchValue, state]);
 
       return (
-        <div ref={containerRef} className="terminal-panel">
+        <div
+          ref={containerRef}
+          className="terminal-panel"
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
           <div className="terminal-title-bar">
             <span className="terminal-title">
               {connectionLabel && (
@@ -556,8 +672,16 @@ export const MyTerminal = memo(
             </div>
           </div>
           <div ref={xtermContainerRef} className="terminal-body" />
+          {dropping && (
+            <div className="terminal-drop-overlay">
+              Drop to upload {connectionLabel ? `to ${connectionLabel}` : "the file"} and paste its path (kept for a day)
+            </div>
+          )}
           {connectionLabel && socketState !== "open" && (
-            <div className="terminal-offline-overlay">Reconnecting to {connectionLabel}…</div>
+            <div className="terminal-offline-overlay">
+              <span>Reconnecting to {connectionLabel}…</span>
+              <button onClick={reconnectNow}>Reconnect now</button>
+            </div>
           )}
 
           {searchBar &&

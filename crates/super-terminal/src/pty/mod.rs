@@ -1,5 +1,6 @@
 pub mod output;
 pub mod process;
+pub mod shell_integration;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};

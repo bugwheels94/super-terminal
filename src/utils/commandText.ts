@@ -1,0 +1,65 @@
+/**
+ * Pure helpers for command marks (see commandMarks.ts): which command to jump to, and
+ * turning a command's buffer lines into the text to copy.
+ */
+
+export type View = {
+	/** Top line of the view, in buffer lines. */
+	viewportY: number;
+	atBottom: boolean;
+	/** Where the last jump went, and the view it left (a jump to a command near the
+	 * bottom can't scroll it to the top, so the view alone doesn't say where we are). */
+	lastJump?: { line: number; viewportY: number };
+};
+
+/** Where to step from: the last jump if the view hasn't moved since. */
+function from(view: View, otherwise: number) {
+	const jump = view.lastJump;
+	return jump && jump.viewportY === view.viewportY ? jump.line : otherwise;
+}
+
+/**
+ * Start line of the command before the view: the closest one above the top line, or
+ * the latest one when the view is at the bottom (the current prompt isn't a command).
+ */
+export function previousStart(starts: number[], view: View): number | undefined {
+	const before = from(view, view.atBottom ? Infinity : view.viewportY);
+	let found: number | undefined;
+	for (const line of starts) if (line < before && (found === undefined || line > found)) found = line;
+	return found;
+}
+
+/** Start line of the first command below the top line; `undefined` means "go to the bottom". */
+export function nextStart(starts: number[], view: View): number | undefined {
+	const after = from(view, view.viewportY);
+	let found: number | undefined;
+	for (const line of starts) if (line > after && (found === undefined || line < found)) found = line;
+	return found;
+}
+
+export type BufferLine = {
+	text: string;
+	/** Continues the previous line (wrapped because the terminal was too narrow). */
+	wrapped: boolean;
+};
+
+/**
+ * The text of output lines: wrapped lines joined back, trailing blank lines dropped.
+ * `promptSpill`: zsh marked the end of output where output that didn't end in a
+ * newline left its PROMPT_SP marker (`%`, or `#` for root) at the end of the last line.
+ */
+export function outputText(lines: BufferLine[], promptSpill = false): string {
+	const joined: string[] = [];
+	for (const line of lines) {
+		if (line.wrapped && joined.length) joined[joined.length - 1] += line.text;
+		else joined.push(line.text);
+	}
+	const trimmed = joined.map((line) => line.replace(/\s+$/, ''));
+	while (trimmed.length && trimmed[trimmed.length - 1] === '') trimmed.pop();
+	if (promptSpill && trimmed.length) {
+		const last = trimmed.length - 1;
+		trimmed[last] = trimmed[last].replace(/[%#]$/, '').replace(/\s+$/, '');
+		if (trimmed[last] === '') trimmed.pop();
+	}
+	return trimmed.join('\n');
+}
