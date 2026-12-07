@@ -4,6 +4,8 @@ import { pool, ServerMessage } from "../utils/connection";
 import { useQueryPlus } from "../utils/reactQueryPlus/query";
 import { Terminal } from "./terminals";
 import { cacheKey } from "../utils/reactQueryPlus/cache";
+import { confirmDialog } from "../utils/dialog";
+import { reportError } from "../utils/notify";
 
 export type ConnectionType = "ssh" | "http";
 
@@ -114,18 +116,19 @@ export const isOutdatedMessage = (message?: string | null) =>
   !!message && (message.includes("older release") || message.startsWith("Remote is build"));
 
 /** Confirm, reinstall, and show the login terminal so the progress is visible. */
-export function confirmReinstall(connection: { id: number; name: string; sshHost?: string | null }) {
+export async function confirmReinstall(connection: { id: number; name: string; sshHost?: string | null }) {
   const host = connection.sshHost || connection.name;
-  const ok = window.confirm(
+  const ok = await confirmDialog(
     `Reinstall super-terminal-headless on ${host}?\n\n` +
       `Runs on the remote:\n${INSTALL_COMMAND}\n\n` +
       `The remote server is then restarted on the new binary, so shells in its terminals restart ` +
       `(their logs are kept).`,
+    { confirmLabel: "Reinstall" },
   );
   if (!ok) return;
   reinstallConnection(connection.id)
     .then(() => openConnectionLogin(connection.id))
-    .catch((e) => window.alert(`Reinstall failed: ${e?.message ?? e}`));
+    .catch(reportError("Reinstall failed"));
 }
 
 /** A concrete `Host` alias from ~/.ssh/config on the machine running this server. */

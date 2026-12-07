@@ -21,6 +21,7 @@ import {
 } from "../../services/connections";
 import "./Connections.css";
 import { reportError } from "../../utils/notify";
+import { confirmDialog } from "../../utils/dialog";
 
 const stateColor: Record<string, string> = {
   connected: "#16a34a",
@@ -116,9 +117,12 @@ export default function ConnectionsDrawer({ open, onClose }: { open: boolean; on
                     )}
                     <button onClick={() => setEditing(c)}>Edit</button>
                     <button
-                      onClick={() => {
-                        if (window.confirm(`Delete connection "${c.name}"? Its terminals keep running on the remote.`))
-                          deleteConnection(c.id);
+                      onClick={async () => {
+                        const ok = await confirmDialog(
+                          `Delete connection "${c.name}"? Its terminals keep running on the remote.`,
+                          { confirmLabel: "Delete", danger: true },
+                        );
+                        if (ok) deleteConnection(c.id).catch(reportError("Could not delete the connection"));
                       }}
                     >
                       Delete

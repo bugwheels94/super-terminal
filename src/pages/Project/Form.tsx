@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ApiError } from '../../utils/error';
 import { Drawer } from '../components/Drawer';
 import { useDeleteProjectLogs } from '../../services/group';
+import { confirmDialog } from '../../utils/dialog';
 
 const defaultTheme = {
 	name: 'Breeze',
@@ -198,7 +199,10 @@ const ProjectForm = ({
 								type="button"
 								style={styles.dangerButton}
 								disabled={isDeletingLogs}
-								onClick={() => { if (confirm('Delete all logs for this project?')) deleteLogs(undefined as any); }}
+								onClick={async () => {
+									if (await confirmDialog('Delete all logs for this project?', { confirmLabel: 'Delete logs', danger: true }))
+										deleteLogs(undefined as any);
+								}}
 							>
 								{isDeletingLogs ? 'Deleting...' : 'Delete Logs'}
 							</button>

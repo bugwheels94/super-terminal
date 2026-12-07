@@ -5,7 +5,7 @@ import { fetchSocket } from "../utils/fetch";
 import { useMutationPlus } from "../utils/reactQueryPlus/mutation";
 import { useQueryPlus } from "../utils/reactQueryPlus/query";
 import { ApiError } from "../utils/error";
-import { setCached, updateCached } from "../utils/reactQueryPlus/cache";
+import { cacheKey, setCached, updateCached } from "../utils/reactQueryPlus/cache";
 import { appendUnique, byId, removeWhere, replaceWhere } from "../utils/lists";
 import { pool, ServerMessage } from "../utils/connection";
 
@@ -77,14 +77,8 @@ export const useGetProject = (id?: number) => {
   );
 };
 
-export const useDeleteProject = (id: number) => {
-  return useMutationPlus<"OK">(getProjectQueryKey(id), () =>
-    fetchSocket(`delete:project`, {
-      namespace: "project",
-      data: id,
-    }),
-  );
-};
+/** Not a mutation hook: it's started from a context menu that unmounts right away. */
+export const deleteProject = (id: number) => fetchSocket(`delete:project`, { namespace: "project", data: id });
 export const useGetRunningProjects = () => {
   return useQueryPlus(
     runningProjectsQueryKey,
@@ -140,11 +134,15 @@ export function useProjectBroadcasts() {
           );
           break;
         }
-        case "response|delete:project":
-          updateCached<Project[]>(queryClient, getProjectsQueryKey(), (projects) =>
-            removeWhere(projects, byId(Number(message.data))),
-          );
+        case "response|delete:project": {
+          const id = Number(message.data);
+          const slug = queryClient.getQueryData<Project[]>(cacheKey(getProjectsQueryKey()))?.find(byId(id))?.slug;
+          updateCached<Project[]>(queryClient, getProjectsQueryKey(), (projects) => removeWhere(projects, byId(id)));
+          // Opening the name again creates a new project; don't start from the old id.
+          queryClient.removeQueries({ queryKey: cacheKey(getProjectQueryKey(id)) });
+          if (slug !== undefined) queryClient.removeQueries({ queryKey: cacheKey(`/projects/${slug}`) });
           break;
+        }
       }
     };
     pool.local.addEventListener("message", listener);

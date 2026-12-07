@@ -131,6 +131,10 @@ pub async fn handle(
             state
                 .broadcaster
                 .send_to_group("global", &broadcast2.to_json());
+
+            // Reply too: the request otherwise waits until it times out.
+            let response = WsResponse::ok_empty(msg_id);
+            state.broadcaster.send_to_client(client_id, &response.to_json());
         }
 
         "close:running-projects" => {
@@ -141,6 +145,9 @@ pub async fn handle(
             state
                 .broadcaster
                 .send_to_group("global", &broadcast.to_json());
+
+            let response = WsResponse::ok_empty(msg_id);
+            state.broadcaster.send_to_client(client_id, &response.to_json());
         }
 
         "get:running-projects" => {

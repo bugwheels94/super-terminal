@@ -1,12 +1,14 @@
 import { useState, useRef, useContext, useEffect, useMemo, ReactNode, forwardRef } from 'react';
 import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder, BsHddNetwork } from 'react-icons/bs';
 import { useNavigate } from 'react-router-dom';
+import { confirmDialog } from '../../utils/dialog';
+import { reportError } from '../../utils/notify';
 import {
 	useGetProjects,
 	useGetRunningProjects,
 	useDeleteProjectRunningStatus,
 	Project,
-	useDeleteProject,
+	deleteProject,
 } from '../../services/project';
 import { usePostTerminal } from '../../services/terminals';
 import { ProjectRemote, createRemoteTerminal, useGetConnections } from '../../services/connections';
@@ -251,7 +253,6 @@ function ManageProject({
 	currentProjectId: number;
 	hideContextMenu: () => void;
 }) {
-	const { mutate } = useDeleteProject(project.id);
 	const { mutate: deleteProjectRunningStatus } = useDeleteProjectRunningStatus(project.id, {
 		onSuccess: () => {},
 	});
@@ -278,9 +279,16 @@ function ManageProject({
 			{project.slug && (
 				<div
 					className="list-item"
-					onClick={() => {
+					onClick={async () => {
 						hideContextMenu();
-						if (window.confirm(`Are you sure you want to delete the project "${project.slug}"?`)) mutate();
+						const ok = await confirmDialog(
+							`Delete the project "${project.slug}"? Its terminals are closed and their logs deleted.`,
+							{ confirmLabel: 'Delete', danger: true },
+						);
+						if (!ok) return;
+						deleteProject(project.id).catch(reportError('Could not delete the project'));
+						// Don't stay on (and so recreate) the deleted project.
+						if (currentProjectId === project.id) navigate('/');
 					}}
 				>
 					Delete

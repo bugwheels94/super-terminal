@@ -178,32 +178,29 @@ pub async fn get_terminal_logs(
 
 // ─── Log Cleanup ────────────────────────────────────────────────────────────
 
-pub async fn archive_old_logs(pool: &SqlitePool) -> Result<()> {
-    // Move logs beyond 1000-per-terminal to archive
-    sqlx::query(
-        "INSERT INTO terminal_log_archives (terminal_id, log, created_at)
-         SELECT terminal_id, log, created_at FROM terminal_logs
-         WHERE id NOT IN (
-             SELECT id FROM terminal_logs
-             ORDER BY created_at DESC
-             LIMIT 1000
-         )",
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        "DELETE FROM terminal_logs
-         WHERE id NOT IN (
-             SELECT id FROM terminal_logs
-             ORDER BY created_at DESC
-             LIMIT 1000
-         )",
-    )
-    .execute(pool)
-    .await?;
-
-    Ok(())
+/// Delete each terminal's saved output beyond its newest `keep` entries. Returns how
+/// many were deleted.
+pub async fn trim_terminal_logs(pool: &SqlitePool, keep: i64) -> Result<u64> {
+    let over: Vec<(i64,)> =
+        sqlx::query_as("SELECT terminal_id FROM terminal_logs GROUP BY terminal_id HAVING COUNT(*) > ?")
+            .bind(keep)
+            .fetch_all(pool)
+            .await?;
+    let mut removed = 0;
+    for (terminal_id,) in over {
+        // Everything up to the newest entry that is not kept (ids grow with time).
+        removed += sqlx::query(
+            "DELETE FROM terminal_logs WHERE terminal_id = ?1 AND id <= (
+                 SELECT id FROM terminal_logs WHERE terminal_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2
+             )",
+        )
+        .bind(terminal_id)
+        .bind(keep)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    }
+    Ok(removed)
 }
 
 pub async fn delete_old_archives(pool: &SqlitePool, days: i64) -> Result<()> {
@@ -710,5 +707,28 @@ mod tests {
         let p = get_project(&pool, project).await.unwrap();
         assert_eq!(p.font_size, Some(16));
         assert_eq!(p.terminal_theme.as_deref(), Some(r##"{"background":"#000"}"##));
+    }
+
+    #[tokio::test]
+    async fn trims_each_terminal_to_its_newest_logs() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        super::super::create_tables(&pool).await.unwrap();
+        let project = create_project(&pool, "p", "{}").await.unwrap();
+        let a = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
+        let b = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
+        for i in 0..7 {
+            save_terminal_log(&pool, a, &format!("a{i}")).await.unwrap();
+        }
+        for i in 0..3 {
+            save_terminal_log(&pool, b, &format!("b{i}")).await.unwrap();
+        }
+        assert_eq!(trim_terminal_logs(&pool, 4).await.unwrap(), 3);
+        let logs = |t| {
+            let pool = pool.clone();
+            async move { get_terminal_logs(&pool, t, 100).await.unwrap().into_iter().map(|l| l.log).collect::<Vec<_>>() }
+        };
+        assert_eq!(logs(a).await, ["a3", "a4", "a5", "a6"]);
+        assert_eq!(logs(b).await, ["b0", "b1", "b2"]);
+        assert_eq!(trim_terminal_logs(&pool, 4).await.unwrap(), 0);
     }
 }

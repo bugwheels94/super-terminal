@@ -6,12 +6,15 @@ use tracing::{error, info};
 use crate::db::queries;
 use crate::history;
 
+/// Saved output entries kept per terminal; older ones are deleted.
+pub const MAX_LOG_ENTRIES_PER_TERMINAL: i64 = 10_000;
+
 /// Start background cleanup tasks.
 pub fn start(pool: SqlitePool) {
     // Files dropped on terminals are kept for a day.
     crate::uploads::start_cleanup();
 
-    // Log archival every 4 hours
+    // Old archives (logs used to be archived instead of deleted) every 4 hours
     let pool_cleanup = pool.clone();
     tokio::spawn(async move {
         run_cleanup(&pool_cleanup).await;
@@ -24,12 +27,13 @@ pub fn start(pool: SqlitePool) {
         }
     });
 
-    // Log size enforcement every 10 minutes
+    // Per-terminal entry cap and log size limits: now and every 10 minutes
     let pool_log_size = pool.clone();
     tokio::spawn(async move {
         let mut interval = time::interval(Duration::from_secs(10 * 60));
         loop {
             interval.tick().await;
+            trim_terminal_logs(&pool_log_size).await;
             check_log_size_limits(&pool_log_size).await;
         }
     });
@@ -49,11 +53,16 @@ pub fn start(pool: SqlitePool) {
 
 async fn run_cleanup(pool: &SqlitePool) {
     info!("Running log cleanup");
-    if let Err(e) = queries::archive_old_logs(pool).await {
-        error!("Log archival failed: {}", e);
-    }
     if let Err(e) = queries::delete_old_archives(pool, 7).await {
         error!("Archive cleanup failed: {}", e);
+    }
+}
+
+async fn trim_terminal_logs(pool: &SqlitePool) {
+    match queries::trim_terminal_logs(pool, MAX_LOG_ENTRIES_PER_TERMINAL).await {
+        Ok(0) => {}
+        Ok(removed) => info!(removed, keep = MAX_LOG_ENTRIES_PER_TERMINAL, "Deleted old terminal logs"),
+        Err(e) => error!("Trimming terminal logs failed: {}", e),
     }
 }
 

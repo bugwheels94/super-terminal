@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { confirmDialog } from '../../utils/dialog';
 import { FaTimes } from 'react-icons/fa';
 import { useGetProjects } from '../../services/project';
 import {
@@ -203,8 +204,9 @@ export const Shell = ({ shellScript, projectId }: { shellScript: ShellScript; pr
 				<button
 					type="button"
 					className="btn btn-danger"
-					onClick={() => {
-						if (window.confirm(`Delete the script "${shellScript.name}"?`)) deleteProjectScript();
+					onClick={async () => {
+						if (await confirmDialog(`Delete the script "${shellScript.name}"?`, { confirmLabel: 'Delete', danger: true }))
+							deleteProjectScript();
 					}}
 				>
 					Delete
