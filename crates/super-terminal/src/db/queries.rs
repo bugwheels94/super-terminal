@@ -30,7 +30,7 @@ pub async fn get_project_by_slug(pool: &SqlitePool, slug: &str) -> Result<Option
 
 pub async fn create_project(pool: &SqlitePool, slug: &str, theme_json: &str) -> Result<i64> {
     let result = sqlx::query(
-        "INSERT INTO projects (slug, font_size, terminal_theme, scrollback) VALUES (?, 14, ?, 1000)",
+        "INSERT INTO projects (slug, font_size, terminal_theme, scrollback) VALUES (?, 14, ?, 10000)",
     )
     .bind(slug)
     .bind(theme_json)

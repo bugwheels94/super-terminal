@@ -473,7 +473,7 @@ export const MyTerminal = memo(
         const container = xtermContainerRef.current;
         const { xterm, addons } = createTerminal(container, {
           fontSize: project.fontSize,
-          scrollback: project.scrollback || 1000,
+          scrollback: project.scrollback || 10000,
           theme: convertToITheme(project.terminalTheme),
         });
         // Before any output is written, so restored logs bring their marks back.

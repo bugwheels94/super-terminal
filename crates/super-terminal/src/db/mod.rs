@@ -46,7 +46,7 @@ async fn create_tables(pool: &SqlitePool) -> Result<()> {
             terminal_layout TEXT NOT NULL DEFAULT 'automatic',
             font_size INTEGER DEFAULT 14,
             number_of_logs_to_restore INTEGER DEFAULT 100,
-            scrollback INTEGER DEFAULT 1000,
+            scrollback INTEGER DEFAULT 10000,
             terminal_theme TEXT,
             max_log_size_mb INTEGER
         )",
@@ -209,6 +209,17 @@ async fn create_tables(pool: &SqlitePool) -> Result<()> {
         .execute(pool)
         .await;
     hash_connection_passwords(pool).await?;
+
+    // One-time data migrations, tracked by SQLite's user_version.
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version").fetch_one(pool).await?;
+    if version < 1 {
+        // The default scrollback went from 1000 to 10000 lines. Projects still on the
+        // old default move to the new one.
+        sqlx::query("UPDATE projects SET scrollback = 10000 WHERE scrollback IS NULL OR scrollback = 1000")
+            .execute(pool)
+            .await?;
+        sqlx::query("PRAGMA user_version = 1").execute(pool).await?;
+    }
 
     Ok(())
 }

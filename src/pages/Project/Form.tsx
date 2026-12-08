@@ -126,7 +126,7 @@ const ProjectForm = ({
 			slug: '',
 			fontSize: 14,
 			numberOfLogsToRestore: 100,
-			scrollback: 1000,
+			scrollback: 10000,
 			terminalTheme: JSON.stringify(defaultTheme, null, 2),
 		};
 	}, [project]);
@@ -177,7 +177,7 @@ const ProjectForm = ({
 					</div>
 					<div style={styles.row}>
 						<label style={styles.label}>Scrollback Lines</label>
-						<select style={styles.input} value={(values as any).scrollback || 1000} onChange={(e) => set('scrollback', Number(e.target.value))}>
+						<select style={styles.input} value={(values as any).scrollback || 10000} onChange={(e) => set('scrollback', Number(e.target.value))}>
 							{Array.from({ length: 99 }, (_, i) => {
 								const v = (i + 1) * 500;
 								return <option key={v} value={v}>{v}</option>;
