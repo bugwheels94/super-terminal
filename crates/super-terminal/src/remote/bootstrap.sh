@@ -111,6 +111,20 @@ stop_running_server() {
 
 mkdir -p "$HOME/.config/super-terminal" 2>/dev/null
 
+# The server's shells get the server's SSH_AUTH_SOCK: the forwarded agent of the session
+# that started it. That session ends on the next reconnect and its socket is deleted, so
+# ussh and the like failed with "error connecting to ssh-agent". Give the server a link
+# instead, which every session points at its own agent (it lives as long as the
+# connection). A server started before this keeps the old path until it restarts.
+AGENT_LINK="$HOME/.config/super-terminal/ssh-agent.sock"
+if [ -n "$SSH_AUTH_SOCK" ] && [ "$SSH_AUTH_SOCK" != "$AGENT_LINK" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+	# The socket itself, not a link to it: some hosts (devpods) hand out a link that
+	# moves to whichever session logged in last, which may be gone by now.
+	AGENT_SOCK=$(readlink -f "$SSH_AUTH_SOCK" 2>/dev/null)
+	[ -S "$AGENT_SOCK" ] || AGENT_SOCK=$SSH_AUTH_SOCK
+	ln -sfn "$AGENT_SOCK" "$AGENT_LINK" && export SSH_AUTH_SOCK="$AGENT_LINK"
+fi
+
 BIN=""
 if [ "$REINSTALL" = 1 ]; then
 	stage "Reinstalling super-terminal-headless"
