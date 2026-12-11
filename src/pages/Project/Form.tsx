@@ -125,7 +125,6 @@ const ProjectForm = ({
 		return {
 			slug: '',
 			fontSize: 14,
-			numberOfLogsToRestore: 100,
 			scrollback: 10000,
 			terminalTheme: JSON.stringify(defaultTheme, null, 2),
 		};
@@ -164,15 +163,6 @@ const ProjectForm = ({
 							{Array.from({ length: 48 }, (_, i) => (
 								<option key={i + 1} value={i + 1}>{i + 1}</option>
 							))}
-						</select>
-					</div>
-					<div style={styles.row}>
-						<label style={styles.label}>Logs to Restore</label>
-						<select style={styles.input} value={(values as any).numberOfLogsToRestore || 500} onChange={(e) => set('numberOfLogsToRestore', Number(e.target.value))}>
-							{Array.from({ length: 96 }, (_, i) => {
-								const v = (i + 1) * 100;
-								return <option key={v} value={v}>{v}</option>;
-							})}
 						</select>
 					</div>
 					<div style={styles.row}>

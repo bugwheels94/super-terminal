@@ -111,18 +111,14 @@ stop_running_server() {
 
 mkdir -p "$HOME/.config/super-terminal" 2>/dev/null
 
-# The server's shells get the server's SSH_AUTH_SOCK: the forwarded agent of the session
-# that started it. That session ends on the next reconnect and its socket is deleted, so
-# ussh and the like failed with "error connecting to ssh-agent". Give the server a link
-# instead, which every session points at its own agent (it lives as long as the
-# connection). A server started before this keeps the old path until it restarts.
+# The server's shells get the server's SSH_AUTH_SOCK. If that is this session's own
+# agent socket, it is deleted when the session ends (next reconnect), and ussh and the
+# like fail with "error connecting to ssh-agent". So give the server a link instead,
+# which every session points at its own agent. Hosts whose login profile already hands
+# out such a link (devpods: /var/lib/devpod/ssh/active_ssh_auth_sock) keep theirs.
 AGENT_LINK="$HOME/.config/super-terminal/ssh-agent.sock"
-if [ -n "$SSH_AUTH_SOCK" ] && [ "$SSH_AUTH_SOCK" != "$AGENT_LINK" ] && [ -S "$SSH_AUTH_SOCK" ]; then
-	# The socket itself, not a link to it: some hosts (devpods) hand out a link that
-	# moves to whichever session logged in last, which may be gone by now.
-	AGENT_SOCK=$(readlink -f "$SSH_AUTH_SOCK" 2>/dev/null)
-	[ -S "$AGENT_SOCK" ] || AGENT_SOCK=$SSH_AUTH_SOCK
-	ln -sfn "$AGENT_SOCK" "$AGENT_LINK" && export SSH_AUTH_SOCK="$AGENT_LINK"
+if [ -n "$SSH_AUTH_SOCK" ] && [ "$SSH_AUTH_SOCK" != "$AGENT_LINK" ] && [ -S "$SSH_AUTH_SOCK" ] && [ ! -L "$SSH_AUTH_SOCK" ]; then
+	ln -sfn "$SSH_AUTH_SOCK" "$AGENT_LINK" && export SSH_AUTH_SOCK="$AGENT_LINK"
 fi
 
 BIN=""

@@ -159,9 +159,9 @@ pub async fn handle(
         "get:terminals" => {
             let project_id = req_id(data)?;
 
-            let project = queries::get_project(&state.pool, project_id).await?;
+            // Checks the project exists.
+            queries::get_project(&state.pool, project_id).await?;
             let terminals = queries::get_terminals_by_project(&state.pool, project_id).await?;
-            let logs_limit = project.number_of_logs_to_restore.unwrap_or(100);
 
             // Join the project's group before taking snapshots: output after a snapshot
             // must reach this client (see `OutputLog`).
@@ -170,7 +170,9 @@ pub async fn handle(
             for terminal in &terminals {
                 let output = state.output.terminal(terminal.id);
                 let (saved, unsaved, seq) = output
-                    .snapshot(|| queries::get_terminal_logs(&state.pool, terminal.id, logs_limit))
+                    .snapshot(|| {
+                        queries::get_recent_terminal_logs(&state.pool, terminal.id, MAX_RESTORED_LOG_BYTES as i64)
+                    })
                     .await?;
                 let mut logs: Vec<String> = saved.into_iter().map(|l| l.log).collect();
                 logs.push(unsaved);

@@ -488,7 +488,11 @@ export const MyTerminal = memo(
         };
         container.addEventListener("click", onClick);
 
-        // Write restored logs
+        // Write restored logs. xterm answers queries in them (background colour, cursor
+        // position, device attributes, as Claude Code sends) when it parses them, which is
+        // later; those answers must not be typed into the shell. Input is ignored until
+        // the replay has been parsed.
+        let replaying = true;
         terminal.logs?.forEach(({ log }) => {
           xterm.write(log);
         });
@@ -498,6 +502,7 @@ export const MyTerminal = memo(
         // screen, so mouse reporting on the normal screen after a replay is stale.
         // (Servers also emit a reset whenever they start a new shell.)
         xterm.write("", () => {
+          replaying = false;
           if (xterm.modes.mouseTrackingMode !== "none" && xterm.buffer.active.type === "normal") {
             xterm.write(MOUSE_REPORTING_OFF);
           }
@@ -546,6 +551,7 @@ export const MyTerminal = memo(
 
         // Send input to server
         xterm.onData((message: string) => {
+          if (replaying) return;
           conn.fetch("post:terminal-command", {
             data: {
               command: message,

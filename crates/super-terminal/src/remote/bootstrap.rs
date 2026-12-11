@@ -7,6 +7,10 @@ const SCRIPT: &str = include_str!("bootstrap.sh");
 /// Remote command for `ssh host <command>`. The script travels base64-encoded and is
 /// decoded with a plain pipe, which works whatever the user's login shell is (sh,
 /// bash, zsh, fish) and needs no quoting.
+/// It runs in a login shell, like an interactive `ssh` session: the server it starts
+/// passes its environment to every terminal, and hosts set things up in the login
+/// profile (devpods: UBER_LDAP_UID, and SSH_AUTH_SOCK pointing at a link that follows
+/// the current SSH session). `ssh host <command>` alone runs a non-login shell.
 /// With `reinstall`, the script installs the latest release with the README's install
 /// command and restarts the running server on it.
 pub fn remote_command(remote_port: u16, auto_install: bool, reinstall: bool) -> String {
@@ -17,7 +21,7 @@ pub fn remote_command(remote_port: u16, auto_install: bool, reinstall: bool) -> 
         .replace("__AUTO_INSTALL__", if auto_install { "1" } else { "0" })
         .replace("__REINSTALL__", if reinstall { "1" } else { "0" });
     let encoded = base64::engine::general_purpose::STANDARD.encode(script);
-    format!("echo {encoded} | base64 -d | sh")
+    format!("exec $SHELL -l -c 'echo {encoded} | base64 -d | sh'")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +76,7 @@ mod tests {
     #[test]
     fn command_decodes_to_script() {
         let cmd = remote_command(4567, false, true);
-        let encoded = cmd.strip_prefix("echo ").unwrap().split(' ').next().unwrap();
+        let encoded = cmd.strip_prefix("exec $SHELL -l -c 'echo ").unwrap().split(' ').next().unwrap();
         let script = String::from_utf8(
             base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(),
         )

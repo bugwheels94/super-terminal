@@ -176,6 +176,31 @@ pub async fn get_terminal_logs(
     Ok(rows.into_iter().rev().collect())
 }
 
+/// The newest logs of a terminal (oldest first) up to about `max_bytes`: whole entries,
+/// plus the one that crosses the limit (callers crop it). By size, not count: a busy
+/// program (Claude Code, a dev server redrawing) writes many entries a minute, so a fixed
+/// number of them can be just the last minute of redraws.
+pub async fn get_recent_terminal_logs(
+    pool: &SqlitePool,
+    terminal_id: i64,
+    max_bytes: i64,
+) -> Result<Vec<TerminalLog>> {
+    let rows = sqlx::query_as::<_, TerminalLog>(
+        "SELECT id, terminal_id, log, created_at FROM (
+             SELECT *, SUM(length(CAST(log AS BLOB))) OVER (ORDER BY id DESC) AS newer_bytes,
+                    length(CAST(log AS BLOB)) AS bytes
+             FROM terminal_logs WHERE terminal_id = ?1
+         )
+         WHERE newer_bytes - bytes < ?2
+         ORDER BY id DESC",
+    )
+    .bind(terminal_id)
+    .bind(max_bytes)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().rev().collect())
+}
+
 // ─── Log Cleanup ────────────────────────────────────────────────────────────
 
 /// Delete each terminal's saved output beyond its newest `keep` entries. Returns how
@@ -730,5 +755,30 @@ mod tests {
         assert_eq!(logs(a).await, ["a3", "a4", "a5", "a6"]);
         assert_eq!(logs(b).await, ["b0", "b1", "b2"]);
         assert_eq!(trim_terminal_logs(&pool, 4).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn recent_logs_by_size() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        super::super::create_tables(&pool).await.unwrap();
+        let project = create_project(&pool, "p", "{}").await.unwrap();
+        let t = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
+        let other = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
+        for log in ["0123456789", "abcde", "é€", "xyz"] {
+            save_terminal_log(&pool, t, log).await.unwrap();
+        }
+        save_terminal_log(&pool, other, "other").await.unwrap();
+        let recent = |max| {
+            let pool = pool.clone();
+            async move {
+                get_recent_terminal_logs(&pool, t, max).await.unwrap().into_iter().map(|l| l.log).collect::<Vec<_>>()
+            }
+        };
+        // Bytes, not characters: "é€" is 5 bytes. The entry crossing the limit is included.
+        assert_eq!(recent(3).await, ["xyz"]);
+        assert_eq!(recent(4).await, ["é€", "xyz"]);
+        assert_eq!(recent(8).await, ["é€", "xyz"]);
+        assert_eq!(recent(9).await, ["abcde", "é€", "xyz"]);
+        assert_eq!(recent(1_000).await, ["0123456789", "abcde", "é€", "xyz"]);
     }
 }
