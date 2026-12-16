@@ -17,6 +17,14 @@ fn open_window<R: tauri::Runtime, M: tauri::Manager<R>>(manager: &M, url: &str) 
         tauri::WebviewUrl::External(url.parse().expect("valid server url")),
     )
     .title("Super Terminal")
+    // The page titles itself after the open project; show that in the title bar, the
+    // Window menu, the dock's window list and the taskbar.
+    .on_document_title_changed(|window, title| {
+        let title = if title.trim().is_empty() { "Super Terminal" } else { title.as_str() };
+        if let Err(e) = window.set_title(title) {
+            tracing::warn!("Could not set the window title: {e}");
+        }
+    })
     .inner_size(1200.0, 800.0)
     .min_inner_size(800.0, 600.0)
     // Let the page handle dropped files (files dropped on a terminal are uploaded);
