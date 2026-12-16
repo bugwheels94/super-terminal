@@ -203,24 +203,33 @@ pub async fn get_recent_terminal_logs(
 
 // ─── Log Cleanup ────────────────────────────────────────────────────────────
 
-/// Delete each terminal's saved output beyond its newest `keep` entries. Returns how
-/// many were deleted.
-pub async fn trim_terminal_logs(pool: &SqlitePool, keep: i64) -> Result<u64> {
-    let over: Vec<(i64,)> =
-        sqlx::query_as("SELECT terminal_id FROM terminal_logs GROUP BY terminal_id HAVING COUNT(*) > ?")
-            .bind(keep)
-            .fetch_all(pool)
-            .await?;
+/// Delete each terminal's saved output beyond its newest `max_bytes` (the entry crossing
+/// the limit is kept, as in `get_recent_terminal_logs`). Returns how many entries were
+/// deleted.
+pub async fn trim_terminal_logs(pool: &SqlitePool, max_bytes: i64) -> Result<u64> {
+    let over: Vec<(i64,)> = sqlx::query_as(
+        "SELECT terminal_id FROM terminal_logs GROUP BY terminal_id
+         HAVING SUM(length(CAST(log AS BLOB))) > ?",
+    )
+    .bind(max_bytes)
+    .fetch_all(pool)
+    .await?;
     let mut removed = 0;
     for (terminal_id,) in over {
-        // Everything up to the newest entry that is not kept (ids grow with time).
+        // Everything up to the newest entry that has `max_bytes` or more newer than it
+        // (ids grow with time).
         removed += sqlx::query(
             "DELETE FROM terminal_logs WHERE terminal_id = ?1 AND id <= (
-                 SELECT id FROM terminal_logs WHERE terminal_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2
+                 SELECT MAX(id) FROM (
+                     SELECT id, SUM(length(CAST(log AS BLOB))) OVER (ORDER BY id DESC)
+                                - length(CAST(log AS BLOB)) AS newer_bytes
+                     FROM terminal_logs WHERE terminal_id = ?1
+                 )
+                 WHERE newer_bytes >= ?2
              )",
         )
         .bind(terminal_id)
-        .bind(keep)
+        .bind(max_bytes)
         .execute(pool)
         .await?
         .rows_affected();
@@ -741,20 +750,23 @@ mod tests {
         let project = create_project(&pool, "p", "{}").await.unwrap();
         let a = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
         let b = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        for i in 0..7 {
-            save_terminal_log(&pool, a, &format!("a{i}")).await.unwrap();
+        // 2 bytes each, except "é5" (3 bytes: bytes, not characters).
+        for log in ["a0", "a1", "a2", "a3", "a4", "é5", "a6"] {
+            save_terminal_log(&pool, a, log).await.unwrap();
         }
         for i in 0..3 {
             save_terminal_log(&pool, b, &format!("b{i}")).await.unwrap();
         }
-        assert_eq!(trim_terminal_logs(&pool, 4).await.unwrap(), 3);
+        // a keeps a6, é5 and a4 (7 bytes), plus a3, the entry crossing the 8-byte limit.
+        assert_eq!(trim_terminal_logs(&pool, 8).await.unwrap(), 3);
         let logs = |t| {
             let pool = pool.clone();
             async move { get_terminal_logs(&pool, t, 100).await.unwrap().into_iter().map(|l| l.log).collect::<Vec<_>>() }
         };
-        assert_eq!(logs(a).await, ["a3", "a4", "a5", "a6"]);
+        assert_eq!(logs(a).await, ["a3", "a4", "é5", "a6"]);
         assert_eq!(logs(b).await, ["b0", "b1", "b2"]);
-        assert_eq!(trim_terminal_logs(&pool, 4).await.unwrap(), 0);
+        // Kept entries are not trimmed again.
+        assert_eq!(trim_terminal_logs(&pool, 8).await.unwrap(), 0);
     }
 
     #[tokio::test]

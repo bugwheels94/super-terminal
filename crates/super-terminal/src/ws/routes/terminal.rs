@@ -251,8 +251,9 @@ pub async fn handle(
 /// paste, application cursor keys/keypad; show the cursor and reset colours.
 const FRESH_PROCESS_RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h\x1b[0m";
 
-/// Most recent log bytes restored per terminal.
-const MAX_RESTORED_LOG_BYTES: usize = 1_000_000;
+/// Most recent log bytes restored per terminal: enough to fill a 10000-line scrollback
+/// with ordinary output. Older saved output stays on disk (see `cleanup`).
+const MAX_RESTORED_LOG_BYTES: usize = 2_000_000;
 
 #[derive(Serialize)]
 struct LogEntry {

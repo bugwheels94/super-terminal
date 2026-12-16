@@ -6,8 +6,10 @@ use tracing::{error, info};
 use crate::db::queries;
 use crate::history;
 
-/// Saved output entries kept per terminal; older ones are deleted.
-pub const MAX_LOG_ENTRIES_PER_TERMINAL: i64 = 10_000;
+/// Saved output kept per terminal, in bytes; older output is deleted. More than a
+/// restore loads (see `MAX_RESTORED_LOG_BYTES`), so a busy terminal still has its output
+/// from hours ago.
+pub const MAX_LOG_BYTES_PER_TERMINAL: i64 = 10_000_000;
 
 /// Start background cleanup tasks.
 pub fn start(pool: SqlitePool) {
@@ -27,7 +29,7 @@ pub fn start(pool: SqlitePool) {
         }
     });
 
-    // Per-terminal entry cap and log size limits: now and every 10 minutes
+    // Per-terminal size cap and project log size limits: now and every 10 minutes
     let pool_log_size = pool.clone();
     tokio::spawn(async move {
         let mut interval = time::interval(Duration::from_secs(10 * 60));
@@ -59,9 +61,9 @@ async fn run_cleanup(pool: &SqlitePool) {
 }
 
 async fn trim_terminal_logs(pool: &SqlitePool) {
-    match queries::trim_terminal_logs(pool, MAX_LOG_ENTRIES_PER_TERMINAL).await {
+    match queries::trim_terminal_logs(pool, MAX_LOG_BYTES_PER_TERMINAL).await {
         Ok(0) => {}
-        Ok(removed) => info!(removed, keep = MAX_LOG_ENTRIES_PER_TERMINAL, "Deleted old terminal logs"),
+        Ok(removed) => info!(removed, keep_bytes = MAX_LOG_BYTES_PER_TERMINAL, "Deleted old terminal logs"),
         Err(e) => error!("Trimming terminal logs failed: {}", e),
     }
 }
