@@ -18,7 +18,6 @@ import {
   Terminal,
   usePatchTerminal,
   useDeleteTerminal,
-  useGetTerminalCommands,
   useCloneTerminal,
   setTerminalMinimized,
 } from "../../services/terminals";
@@ -196,16 +195,7 @@ export const MyTerminal = memo(
 
       const [editorCommand, setEditorCommand] = useState("");
       const [searchValue, setSearchValue] = useState("");
-      const [commandQuery, setCommandQuery] = useState("");
       const [isCommandEditorVisible, setIsCommandEditorVisible] = useState(false);
-      const { data } = useGetTerminalCommands(
-        terminal.id,
-        commandQuery,
-        {
-          initialData: [],
-        },
-        conn,
-      );
       const { mutate: cloneTerminal } = useCloneTerminal(projectId, {}, conn);
       const { data: projectScripts } = useGetProjectScripts(project.id);
       const [executionScript, setExecutionScript] = useState<ShellScript | null>(null);
@@ -802,11 +792,7 @@ export const MyTerminal = memo(
             {isCommandEditorVisible && (
               <CommandEditor
                 value={editorCommand}
-                suggestions={(data || []).map((command) => command.command)}
-                onChange={(value, typed) => {
-                  setEditorCommand(value);
-                  if (typed) setCommandQuery(value);
-                }}
+                onChange={setEditorCommand}
                 onSubmit={(command) => {
                   conn.fetch("post:terminal-command", {
                     data: {

@@ -44,14 +44,6 @@ pub struct TerminalSetting {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct HistoryHash {
-    pub id: i64,
-    pub path: String,
-    pub hash: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct ShellScript {
     pub id: i64,
@@ -84,12 +76,6 @@ where
         }
         None => serializer.serialize_none(),
     }
-}
-
-/// Command search result from FTS5.
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct CommandResult {
-    pub command: String,
 }
 
 /// A remote server terminals can run on: an SSH host (tunnelled) or an HTTP server.

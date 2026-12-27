@@ -41,7 +41,6 @@ serde_yaml = "0.9"
 dirs = "6"
 
 # Utilities
-sha1 = "0.10"
 sha2 = "0.10"
 futures = "0.3"
 

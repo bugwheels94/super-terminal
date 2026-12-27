@@ -256,15 +256,6 @@ pub async fn handle(
             state.broadcaster.send_to_client(client_id, &response.to_json());
         }
 
-        "get:terminal-commands" => {
-            let query = data.as_str().unwrap_or("");
-            let results = queries::search_commands(&state.pool, query).await?;
-            let response = WsResponse::ok(msg_id, json!(results));
-            state
-                .broadcaster
-                .send_to_client(client_id, &response.to_json());
-        }
-
         _ => anyhow::bail!("Unknown terminal route: {name}"),
     }
 

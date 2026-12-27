@@ -20,11 +20,9 @@ use tracing::{error, info};
 struct UiAssets;
 
 use crate::bus::{self, Bus};
-use crate::cleanup;
 use crate::config::Config;
 use crate::db;
 use crate::auth;
-use crate::history;
 use crate::pty;
 use crate::remote::http::percent_decode;
 use crate::remote::{self, RemoteManager};
@@ -205,11 +203,8 @@ fn loopback_url(config: &Config) -> String {
 pub async fn run(config: Config) -> Result<()> {
     let pool = db::init().await?;
 
-    // Initialize shell history
-    history::init(&pool).await;
-
-    // Start background cleanup tasks
-    cleanup::start(pool.clone());
+    // Files dropped on terminals are kept for a day.
+    crate::uploads::start_cleanup();
 
     let pty_map = pty::new_pty_map();
     let broadcaster = Broadcaster::new();

@@ -28,10 +28,6 @@ export type Terminal = {
   startupEnvironmentVariables?: string;
   cwd?: string;
 };
-export type TerminalCommand = {
-  terminalId: number;
-  command: string;
-};
 export type PostTerminalRequest = {
   projectSlug: string;
 };
@@ -57,8 +53,6 @@ export const getTerminalQueryKey = (
   terminalId?: number | string,
   connId: string = LOCAL,
 ) => `${connPrefix(connId)}/projects/${projectId}/terminals${addPrefixIfNotEmpty(terminalId, "/")}`;
-export const getTerminalCommandsQueryKey = (terminalId: number, query?: string, connId: string = LOCAL) =>
-  `${connPrefix(connId)}/terminals${addPrefixIfNotEmpty(terminalId, "/")}${addPrefixIfNotEmpty(query, "/")}`;
 
 export const useGetTerminals = (projectId: number, options = {}, conn: Connection = pool.local) => {
   return useQueryPlus<Terminal[], ApiError>(
@@ -71,30 +65,6 @@ export const useGetTerminals = (projectId: number, options = {}, conn: Connectio
     options,
   );
 };
-export const useGetTerminalCommands = (
-  terminalId: number,
-  query: string,
-  options: {},
-  conn: Connection = pool.local,
-) => {
-  return useQueryPlus<TerminalCommand[], ApiError>(
-    getTerminalCommandsQueryKey(terminalId, query, conn.id),
-    () =>
-      conn.fetch<TerminalCommand[]>(`get:terminal-commands`, {
-        data: query,
-        namespace: "terminal",
-      }),
-    {
-      retry: (_, error) => {
-        if (error.status === 401) return false;
-        return true;
-      },
-      enabled: !!query,
-      ...options,
-    },
-  );
-};
-
 /** Minimize or restore a terminal. Its server saves it and broadcasts the change to every window. */
 export const setTerminalMinimized = (conn: Connection, projectId: number, id: number, minimized: boolean) =>
   conn.fetch(`patch:terminal`, {

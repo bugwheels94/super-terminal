@@ -22,7 +22,7 @@ pub async fn init() -> Result<SqlitePool> {
         .connect_with(options)
         .await?;
 
-    // Owner-only: it holds terminal screens, history and connection details.
+    // Owner-only: it holds terminal screens and connection details.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -93,17 +93,6 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
     .await?;
 
     sqlx::query(
-        "CREATE TABLE IF NOT EXISTS history_hashes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path TEXT NOT NULL UNIQUE,
-            hash TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )",
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
         "CREATE TABLE IF NOT EXISTS shell_scripts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
@@ -113,13 +102,6 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
         )",
-    )
-    .execute(pool)
-    .await?;
-
-    // FTS5 virtual table for command history search
-    sqlx::query(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS terminal_history USING fts5(command, historyFileId)",
     )
     .execute(pool)
     .await?;
@@ -206,9 +188,17 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
         // Terminals restore from their saved screens; raw output isn't kept any more.
         sqlx::query("DROP TABLE IF EXISTS terminal_logs").execute(pool).await?;
         sqlx::query("DROP TABLE IF EXISTS terminal_log_archives").execute(pool).await?;
-        // Give the space back (once; it can take a while on a large database).
-        sqlx::query("VACUUM").execute(pool).await.ok();
         sqlx::query("PRAGMA user_version = 2").execute(pool).await?;
+    }
+    if version < 3 {
+        // Shell history isn't imported for command suggestions any more.
+        sqlx::query("DROP TABLE IF EXISTS terminal_history").execute(pool).await?;
+        sqlx::query("DROP TABLE IF EXISTS history_hashes").execute(pool).await?;
+        // Give the space back (once; it can take a while on a large database). VACUUM
+        // writes the whole database through the WAL, so truncate that afterwards.
+        sqlx::query("VACUUM").execute(pool).await.ok();
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(pool).await.ok();
+        sqlx::query("PRAGMA user_version = 3").execute(pool).await?;
     }
 
     Ok(())

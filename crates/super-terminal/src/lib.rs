@@ -1,10 +1,8 @@
 pub(crate) mod auth;
 pub mod bus;
-pub mod cleanup;
 pub mod config;
 pub mod daemon;
 pub mod db;
-pub mod history;
 pub mod pty;
 pub mod remote;
 pub mod screen;
