@@ -46,6 +46,13 @@ pub fn spawn_pty(
 
     let mut cmd = CommandBuilder::new(&shell_path);
 
+    // Start as a login shell, like Terminal.app/iTerm do, so login startup files
+    // (~/.zprofile, ~/.bash_profile, ~/.profile) are sourced. Without this, a GUI-launched
+    // app's minimal PATH leaks through and tools like Homebrew binaries aren't found.
+    if supports_login_flag(&shell_path) {
+        cmd.arg("-l");
+    }
+
     // Set CWD with env var expansion
     let resolved_cwd = if let Some(c) = cwd {
         if c.is_empty() {
@@ -196,6 +203,21 @@ fn default_shell() -> String {
     } else {
         std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string())
     }
+}
+
+/// Whether the shell is a Unix shell known to accept `-l` (start as login shell).
+fn supports_login_flag(shell_path: &str) -> bool {
+    if cfg!(target_os = "windows") {
+        return false;
+    }
+    let name = std::path::Path::new(shell_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    matches!(
+        name,
+        "zsh" | "bash" | "sh" | "dash" | "ksh" | "mksh" | "fish" | "nu"
+    )
 }
 
 fn home_dir() -> String {

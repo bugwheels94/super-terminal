@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Required for macOS Local Network privacy (macOS 15+). Without it, shells
+	     spawned by Super Terminal get EHOSTUNREACH ("No route to host") when
+	     connecting to LAN addresses like 192.168.x.x. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Super Terminal runs your shells and commands, which may need to connect to devices and services on your local network.</string>
+</dict>
+</plist>
