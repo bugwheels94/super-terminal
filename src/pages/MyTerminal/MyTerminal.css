@@ -44,8 +44,18 @@
 	overflow: hidden;
 	position: relative;
 }
-.xterm {
-	flex-grow: 1;
+.command-flash {
+	position: absolute;
+	left: 0;
+	right: 0;
+	background: #5b6b7a;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.2s;
+	z-index: 1;
+}
+.command-flash.visible {
+	opacity: 0.45;
 }
 .searchBar {
 	position: absolute;

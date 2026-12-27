@@ -6,8 +6,6 @@
  * points.
  */
 
-export const SIZE_MARKER_OSC = 7807;
-
 const MARKER = /\x1b\]7807;(\d+);(\d+)\x07/g;
 
 /** A stretch of output and the size it was written at (`undefined`: not recorded). */

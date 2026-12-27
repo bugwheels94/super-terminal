@@ -1,6 +1,6 @@
 import { UseMutationOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { ITheme } from "xterm";
+import type { ITheme } from "ghostty-web";
 import { fetchSocket } from "../utils/fetch";
 import { useMutationPlus } from "../utils/reactQueryPlus/mutation";
 import { useQueryPlus } from "../utils/reactQueryPlus/query";

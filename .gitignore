@@ -24,3 +24,6 @@ dist-ssr
 *.sln
 *.sw?
 package-lock.json
+
+# Vendored ghostty-web build (see vendor/ghostty-web/README.md)
+!vendor/ghostty-web/dist

@@ -14,10 +14,16 @@ export type Terminal = {
   z: number | null;
   minimized: boolean | null;
   maximized: boolean | null;
+  /** Saved output to replay, from servers without a screen emulator (Windows, older). */
   logs?: {
     log: string;
   }[];
-  /** Sequence number of the last output chunk in `logs` (newer servers only). */
+  /**
+   * The screen as the server's emulator holds it: a libghostty-vt snapshot (base64),
+   * restorable by a view with the same `libVersion`.
+   */
+  screen?: { cols: number; rows: number; libVersion: string; data: string };
+  /** Sequence number of the last output chunk in `logs`/`screen` (newer servers only). */
   seq?: number;
   title?: string;
   shell?: string;

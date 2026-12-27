@@ -1,148 +1,58 @@
 /**
- * Copyright (c) 2018 The xterm.js authors. All rights reserved.
- * @license MIT
- *
- * This file is the entry point for browserify.
+ * Terminal views: ghostty-web, Ghostty's terminal emulator (libghostty-vt) compiled to
+ * WebAssembly. The server keeps each terminal's screen in the same library (see
+ * crates/super-terminal/src/screen), so views restore its snapshots exactly.
  */
+import { FitAddon, SearchAddon, Terminal, init, type ITerminalOptions } from 'ghostty-web';
 
-// Use webpacked version (yarn package)
-import { Terminal } from 'xterm';
-// import { AttachAddon } from 'xterm-addon-attach'
-import { FitAddon } from 'xterm-addon-fit';
-import { SearchAddon } from 'xterm-addon-search';
-import { SerializeAddon } from 'xterm-addon-serialize';
-import { WebLinksAddon } from 'xterm-addon-web-links';
-import { WebglAddon } from 'xterm-addon-webgl';
-import { CanvasAddon } from 'xterm-addon-canvas';
-import { ImageAddon } from 'xterm-addon-image';
-import { LigaturesAddon } from 'xterm-addon-ligatures';
-import { Unicode11Addon } from 'xterm-addon-unicode11';
+/**
+ * libghostty-vt version of the bundled engine (vendor/ghostty-web). Snapshots restore
+ * only on the same version as the server's (crates/ghostty-vt-sys `VERSION`).
+ */
+export const GHOSTTY_VT_VERSION = '1.1.0';
 
-// import { LigaturesAddon } from 'xterm-addon-ligatures'
+/** Load the engine; terminals can be created once it resolves. */
+export const loadTerminalEngine = () => init();
 
-// Pulling in the module's types relies on the <reference> above, it's looks a
-// little weird here as we're importing "this" module
-import { Terminal as TerminalType, ITerminalOptions } from 'xterm';
+export type Addons = { fit: FitAddon; search: SearchAddon };
 
-export interface IWindowWithTerminal extends Window {
-	term: TerminalType;
-	Terminal?: typeof TerminalType;
-	// AttachAddon?: typeof AttachAddon
-	FitAddon?: typeof FitAddon;
-	SearchAddon?: typeof SearchAddon;
-	SerializeAddon?: typeof SerializeAddon;
-	WebLinksAddon?: typeof WebLinksAddon;
-	WebglAddon?: typeof WebglAddon;
-	Unicode11Addon?: typeof Unicode11Addon;
-	// LigaturesAddon?: typeof LigaturesAddon
-}
+const THEME = {
+	black: '#31363b',
+	red: '#ed1515',
+	green: '#11d116',
+	yellow: '#f67400',
+	blue: '#1d99f3',
+	magenta: '#9b59b6',
+	cyan: '#1abc9c',
+	white: '#eff0f1',
+	brightBlack: '#7f8c8d',
+	brightRed: '#c0392b',
+	brightGreen: '#1cdc9a',
+	brightYellow: '#fdbc4b',
+	brightBlue: '#3daee9',
+	brightMagenta: '#8e44ad',
+	brightCyan: '#16a085',
+	brightWhite: '#fcfcfc',
+	background: '#31363b',
+	foreground: '#eff0f1',
+	selectionBackground: '#eff0f1',
+	cursor: '#eff0f1',
+};
 
-export function createTerminal(terminalContainer: HTMLElement, options: ITerminalOptions) {
-	// Clean terminal
-	// while (terminalContainer.children.length) {
-	// 	terminalContainer.removeChild(terminalContainer.children[0])
-	// }
-	const isWindows = ['Windows', 'Win16', 'Win32', 'WinCE'].indexOf(navigator.platform) >= 0;
+/** A terminal view in `container`. `options.snapshot`: start from a server snapshot. */
+export function createTerminal(container: HTMLElement, options: ITerminalOptions) {
 	const term = new Terminal({
 		fontSize: 13,
-		scrollback: options.scrollback,
-		allowProposedApi: true,
-		theme: {
-			name: 'Breeze',
-			black: '#31363b',
-			red: '#ed1515',
-			green: '#11d116',
-			yellow: '#f67400',
-			blue: '#1d99f3',
-			magenta: '#9b59b6',
-			cyan: '#1abc9c',
-			white: '#eff0f1',
-			brightBlack: '#7f8c8d',
-			brightRed: '#c0392b',
-			brightGreen: '#1cdc9a',
-			brightYellow: '#fdbc4b',
-			brightBlue: '#3daee9',
-			brightMagenta: '#8e44ad',
-			brightCyan: '#16a085',
-			brightWhite: '#fcfcfc',
-			background: '#31363b',
-			foreground: '#eff0f1',
-			selectionBackground: '#eff0f1',
-			cursor: '#eff0f1',
-		},
-		windowsMode: isWindows,
 		fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", monospace',
 		cursorBlink: true,
 		cursorStyle: 'underline',
-		overviewRulerWidth: 15,
 		...options,
-	} as ITerminalOptions);
-
-	const typedTerm = term as TerminalType;
-
-	const addons = getAddons();
-	term.open(terminalContainer);
-
-	typedTerm.loadAddon(addons.webLinks);
-	typedTerm.loadAddon(addons.fit);
-	typedTerm.loadAddon(addons.search);
-	typedTerm.loadAddon(addons.serialize);
-	typedTerm.loadAddon(addons.unicode11);
-	// WebGL renderer, falling back to canvas when WebGL2 is unavailable (it throws) or its
-	// context is lost (browsers cap the number of WebGL contexts per page).
-	const useCanvas = () => {
-		try {
-			typedTerm.loadAddon(addons.canvas);
-		} catch {
-			// DOM renderer remains
-		}
-	};
-	try {
-		typedTerm.loadAddon(addons.webgl);
-		addons.webgl.onContextLoss(() => {
-			addons.webgl.dispose();
-			useCanvas();
-		});
-	} catch {
-		useCanvas();
-	}
-	typedTerm.loadAddon(addons.image);
-	typedTerm.loadAddon(addons.ligatures);
+		theme: { ...THEME, ...options.theme },
+	});
+	const addons: Addons = { fit: new FitAddon(), search: new SearchAddon() };
+	term.loadAddon(addons.fit);
+	term.loadAddon(addons.search);
+	term.open(container);
 	term.focus();
-	addons.fit.fit();
-
-	setTimeout(() => {
-		initAddons(term, addons);
-	}, 0);
-
 	return { xterm: term, addons };
-}
-function getAddons() {
-	return {
-		fit: new FitAddon(),
-		webgl: new WebglAddon(),
-		search: new SearchAddon(),
-		serialize: new SerializeAddon(),
-		unicode11: new Unicode11Addon(),
-
-		canvas: new CanvasAddon(),
-		image: new ImageAddon({
-			enableSizeReports: true, // whether to enable CSI t reports (see below)
-			pixelLimit: 16777216, // max. pixel size of a single image
-			sixelSupport: true, // enable sixel support
-			sixelScrolling: true, // whether to scroll on image output
-			sixelPaletteLimit: 256, // initial sixel palette size
-			sixelSizeLimit: 25000000, // size limit of a single sixel sequence
-			storageLimit: 32, // FIFO storage limit in MB (per terminal)
-			showPlaceholder: true, // whether to show a placeholder for evicted images
-			iipSupport: true, // enable iTerm IIP support
-			iipSizeLimit: 20000000, // size limit of a single IIP sequence
-		}),
-		webLinks: new WebLinksAddon(),
-		ligatures: new LigaturesAddon(),
-	};
-}
-export type Addons = ReturnType<typeof getAddons>;
-function initAddons(term: TerminalType, _addons: ReturnType<typeof getAddons>): void {
-	term.unicode.activeVersion = '11';
 }

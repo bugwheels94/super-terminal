@@ -1,7 +1,7 @@
 // Run with `npm test` (node --test; Node strips the types).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextStart, outputText, previousStart } from './commandText.ts';
+import { nextStart, outputText, previousStart, toViewRows } from './commandText.ts';
 
 test('previousStart', () => {
 	const starts = [3, 10, 25];
@@ -42,4 +42,14 @@ test('outputText removes the zsh end-of-output marker', () => {
 	assert.equal(outputText([{ text: 'a', wrapped: false }, { text: 'b%', wrapped: false }], true), 'a\nb');
 	assert.equal(outputText([{ text: '100%', wrapped: false }], false), '100%');
 	assert.equal(outputText([{ text: '%', wrapped: false }], true), '');
+});
+
+test('toViewRows', () => {
+	const marks = { total: 100, commands: [{ prompt: 2, output: 3 }, { prompt: 50, output: null }, { prompt: 90, output: 91 }] };
+	// Same buffer: unchanged.
+	assert.deepEqual(toViewRows(marks, 100), [{ prompt: 2, output: 3 }, { prompt: 50, output: undefined }, { prompt: 90, output: 91 }]);
+	// The view kept 10 fewer old rows: same rows counted from the bottom; the first is gone.
+	assert.deepEqual(toViewRows(marks, 90).map((c) => c.prompt), [40, 80]);
+	// It kept more.
+	assert.deepEqual(toViewRows(marks, 105)[0], { prompt: 7, output: 8 });
 });

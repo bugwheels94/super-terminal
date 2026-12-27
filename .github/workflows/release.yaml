@@ -78,6 +78,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: npm install --legacy-peer-deps
+      - name: Check libghostty-vt versions match (UI and server)
+        run: node scripts/check-ghostty-versions.mjs
       - name: Set version (Unix)
         if: matrix.platform != 'windows-latest'
         run: npm --no-git-tag-version version $VERSION

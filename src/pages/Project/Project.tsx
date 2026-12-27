@@ -1,5 +1,4 @@
 import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
-import "xterm/css/xterm.css";
 import { createContext } from "react";
 import { getTerminalQueryKey, setTerminalMinimized, Terminal, useGetTerminals } from "../../services/terminals";
 import {

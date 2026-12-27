@@ -63,3 +63,24 @@ export function outputText(lines: BufferLine[], promptSpill = false): string {
 	}
 	return trimmed.join('\n');
 }
+
+/** Commands as the server's screen emulator reports them (get:terminal-marks). */
+export type ScreenMarks = {
+	/** Rows of its screen and scrollback. */
+	total: number;
+	commands: { prompt: number; output: number | null }[];
+};
+
+export type MarkedCommand = { prompt: number; output?: number };
+
+/**
+ * The server's command rows as rows of a view's buffer of `bufferLength` lines. Counted
+ * from the bottom: both hold the same screen, but their oldest scrollback rows can differ
+ * (scrollback is trimmed in whole pages). Commands above the view's oldest row are dropped.
+ */
+export function toViewRows(marks: ScreenMarks, bufferLength: number): MarkedCommand[] {
+	const shift = bufferLength - marks.total;
+	return marks.commands
+		.map((c) => ({ prompt: c.prompt + shift, output: c.output === null ? undefined : c.output + shift }))
+		.filter((c) => c.prompt >= 0);
+}

@@ -10,7 +10,7 @@ import {
   useRef,
 } from "react";
 import { Connection, useSocketState } from "../../utils/connection";
-import { Addons, createTerminal } from "../../utils/Terminal";
+import { Addons, GHOSTTY_VT_VERSION, createTerminal } from "../../utils/Terminal";
 import { CommandEditor } from "./CommandEditor";
 import "./MyTerminal.css";
 
@@ -22,7 +22,7 @@ import {
   useCloneTerminal,
   setTerminalMinimized,
 } from "../../services/terminals";
-import { ITheme, Terminal as XTerm } from "xterm";
+import type { ITheme, Terminal as XTerm } from "ghostty-web";
 import { useState } from "react";
 import { Project } from "../../services/project";
 import { connectConnection } from "../../services/connections";
@@ -35,7 +35,8 @@ import { ContextMenuContextProvider, ItemType } from "../Project/Project";
 import { hasSomeParentTheClass } from "../../utils/dom";
 import { Drawer } from "../components/Drawer";
 import { CommandMarks, trackCommands } from "../../utils/commandMarks";
-import { SIZE_MARKER_OSC, splitAtSizes } from "../../utils/sizeMarkers";
+import { splitAtSizes } from "../../utils/sizeMarkers";
+import type { ScreenMarks } from "../../utils/commandText";
 import { reportError, showInfo } from "../../utils/notify";
 import { shellQuote, uploadFile } from "../../utils/upload";
 import { BusEvent, focusIsForTerminal, itemIsForTerminal, useBusEvent, useBusItems } from "../../services/bus";
@@ -67,11 +68,11 @@ function copyText(text: string) {
 }
 
 const NO_MARKS =
-  "No commands are marked in this terminal yet. zsh, bash and fish mark them once the terminal is started or reloaded with this version.";
+  "No commands are marked in this terminal yet. zsh, bash and fish mark them once the terminal is started or reloaded with this version (not on Windows servers yet).";
 
 /** Buffer line under a mouse position, if it's over the terminal's text. */
-function lineAt(xterm: XTerm, container: HTMLElement | null, clientY: number) {
-  const screen = container?.querySelector(".xterm-screen");
+function lineAt(xterm: XTerm, clientY: number) {
+  const screen = xterm.element;
   if (!screen) return undefined;
   const rect = screen.getBoundingClientRect();
   const row = Math.floor((clientY - rect.top) / (rect.height / xterm.rows));
@@ -300,12 +301,12 @@ export const MyTerminal = memo(
       }, [minimized, focusAndFlash]);
       /** Buffer line that was right-clicked: "Copy command output" copies that command. */
       const contextLineRef = useRef<number | undefined>(undefined);
-      const commandAction = useCallback((action: "previous" | "next" | "copy") => {
+      const commandAction = useCallback(async (action: "previous" | "next" | "copy") => {
         const current = stateRef.current;
         if (!current) return;
         const { xterm, marks } = current;
         xterm.focus();
-        if (!marks.active()) return showInfo(NO_MARKS);
+        if (!(await marks.refresh())) return showInfo(NO_MARKS);
         if (action === "previous") {
           if (!marks.previous()) showInfo("No earlier command");
         } else if (action === "next") {
@@ -424,7 +425,7 @@ export const MyTerminal = memo(
         if (!state || !containerRef.current) return;
         const el = containerRef.current;
         const temp = (e: MouseEvent) => {
-          contextLineRef.current = lineAt(state.xterm, xtermContainerRef.current, e.clientY);
+          contextLineRef.current = lineAt(state.xterm, e.clientY);
           contextMenuContextProvider.addItems(data2, "child");
         };
         el.addEventListener("contextmenu", temp, true);
@@ -529,13 +530,31 @@ export const MyTerminal = memo(
         if (!project || !xtermContainerRef.current) return;
 
         const container = xtermContainerRef.current;
+        // The screen as the server's emulator holds it: restored exactly when this view's
+        // engine is the same libghostty-vt version.
+        const screen = terminal.screen;
+        const snapshot =
+          screen && screen.libVersion === GHOSTTY_VT_VERSION
+            ? Uint8Array.from(atob(screen.data), (c) => c.charCodeAt(0))
+            : undefined;
         const { xterm, addons } = createTerminal(container, {
           fontSize: project.fontSize,
           scrollback: project.scrollback || 10000,
           theme: convertToITheme(project.terminalTheme),
+          ...(snapshot && { snapshot }),
         });
-        // Before any output is written, so restored logs bring their marks back.
-        const marks = trackCommands(xterm);
+        if (screen && !snapshot) {
+          xterm.write(
+            `\x1b[2m[The server keeps this screen with libghostty-vt ${screen.libVersion}, this view has ${GHOSTTY_VT_VERSION}: update both to restore it.]\x1b[0m\r\n`,
+          );
+        }
+        const marks = trackCommands(xterm, container, () =>
+          conn.fetch<ScreenMarks | null>("get:terminal-marks", {
+            data: { terminalId: terminal.id },
+            namespace: "terminal",
+            dropIfClosed: true,
+          }),
+        );
 
         // Click handler for command editor
         const onClick = (e: MouseEvent) => {
@@ -546,7 +565,7 @@ export const MyTerminal = memo(
         };
         container.addEventListener("click", onClick);
 
-        // Restored logs are replayed until this is false. xterm answers queries in them
+        // Restored logs are replayed until this is false. The view answers queries in them
         // (background colour, cursor position, device attributes, as Claude Code sends)
         // when it parses them, which is later; those answers must not be typed into the
         // shell, so input is ignored until the replay has been parsed. The view isn't
@@ -594,9 +613,6 @@ export const MyTerminal = memo(
         const sendSizeDebounced = debounce(() => sendSize(), 200);
         xterm.onResize(sendSizeDebounced);
 
-        // Size markers in live output: the view already has that size.
-        xterm.parser.registerOscHandler(SIZE_MARKER_OSC, () => true);
-
         // Live output that arrives during the replay waits for it.
         const pendingLive: string[] = [];
         const finishReplay = () => {
@@ -611,13 +627,14 @@ export const MyTerminal = memo(
             xterm.write(MOUSE_REPORTING_OFF);
           }
           pendingLive.splice(0).forEach((data) => xterm.write(data));
-          // From the last replayed size to the container's: xterm reflows the screen the
-          // way it would have live.
+          // From the restored size to the container's: the view reflows the screen the way
+          // it would have live.
           syncSize();
         };
-        // Replay at the sizes the output was written at (see sizeMarkers.ts). xterm resizes
-        // at once but parses writes later, so each resize waits for the output before it.
-        const segments = splitAtSizes(terminal.logs?.map(({ log }) => log).join("") ?? "");
+        // Servers without an emulator (Windows) send saved output instead: replay it at the
+        // sizes it was written at (see sizeMarkers.ts). The view resizes at once but may
+        // parse writes later, so each resize waits for the output before it.
+        const segments = screen ? [] : splitAtSizes(terminal.logs?.map(({ log }) => log).join("") ?? "");
         const replay = (index: number) => {
           if (disposed) return;
           const segment = segments[index];
@@ -725,7 +742,8 @@ export const MyTerminal = memo(
       // Search
       useEffect(() => {
         if (!state) return;
-        state.addons.search.findNext(searchValue, { incremental: true });
+        if (searchValue) state.addons.search.findNext(searchValue);
+        else state.addons.search.clear();
       }, [searchValue, state]);
 
       return (
@@ -799,10 +817,10 @@ export const MyTerminal = memo(
                   placeholder="Type to search"
                   onKeyDown={searchNextOrPrevious}
                 />
-                <button onClick={() => state?.addons.search.findPrevious(searchValue, {})}>
+                <button onClick={() => state?.addons.search.findPrevious(searchValue)}>
                   <BsArrowUp />
                 </button>
-                <button onClick={() => state?.addons.search.findNext(searchValue, {})}>
+                <button onClick={() => state?.addons.search.findNext(searchValue)}>
                   <BsArrowDown />
                 </button>
                 <button onClick={() => setSearchBar(false)}>&#x2715;</button>
