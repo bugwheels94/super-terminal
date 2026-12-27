@@ -264,7 +264,10 @@ pub async fn handle(
 
 /// Terminal modes a finished program may leave enabled: leave the alternate screen,
 /// mouse reporting (9, 1000-1003, 1005, 1006, 1015, 1016), focus events, bracketed
-/// paste, application cursor keys/keypad; show the cursor and reset colours.
+/// paste, synchronized output, application cursor keys/keypad, the kitty keyboard
+/// protocol (pop all its flags) and xterm's modifyOtherKeys; show the cursor and reset
+/// colours. Claude Code killed when the app quits leaves kitty keyboard flags on, and
+/// the shell would then get Option+Left as `ESC [1;3D` (typed as D).
 ///
 /// Leaving the alternate screen (1049) also restores the saved cursor, even when the
 /// alternate screen isn't in use. A program killed on the normal screen (Claude Code
@@ -272,7 +275,7 @@ pub async fn handle(
 /// would then erase everything below that point. So save the cursor first (`ESC 7`):
 /// each screen keeps its own, so on the normal screen the cursor stays where it is,
 /// and on the alternate screen it still returns to where that program started.
-pub(crate) const FRESH_PROCESS_RESET: &str = "\x1b7\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h\x1b[0m";
+pub(crate) const FRESH_PROCESS_RESET: &str = "\x1b7\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?2026l\x1b[?1l\x1b>\x1b[<99u\x1b[>4m\x1b[?25h\x1b[0m";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

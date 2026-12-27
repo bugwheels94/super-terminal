@@ -410,6 +410,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_process_gets_legacy_keys_after_a_killed_kitty_program() {
+        use crate::ws::routes::terminal::FRESH_PROCESS_RESET;
+        // The VT export restores the kitty keyboard flags (`CSI = flags ; 1 u`) when set.
+        let kitty = |screen: &Screen| screen.format(true).unwrap().contains("\x1b[=");
+        let mut screen = Screen::new(40, 10, 100).unwrap();
+        screen.write(b"$ claude\r\n");
+        assert!(!kitty(&screen));
+        // Claude Code pushes kitty keyboard flags and is killed before popping them; the
+        // view would then encode keys for the kitty protocol (Option+Left as
+        // `ESC [1;3D`, which shells type as D).
+        screen.write(b"\x1b[>1u\x1b[>3u");
+        assert!(kitty(&screen));
+        screen.write(FRESH_PROCESS_RESET.as_bytes());
+        screen.write(PROMPT.as_bytes());
+        assert!(!kitty(&screen));
+    }
+
+    #[test]
     fn snapshots_round_trip() {
         let mut screen = Screen::new(30, 5, 1000).unwrap();
         for i in 0..20 {
