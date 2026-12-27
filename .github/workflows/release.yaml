@@ -69,7 +69,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+          # No lockfile in the repository (see .gitignore): key the download cache on package.json.
           cache: npm
+          cache-dependency-path: package.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -89,7 +91,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
       - name: Check libghostty-vt versions match (UI and server)
         run: node scripts/check-ghostty-versions.mjs
       - name: Set version
@@ -197,7 +199,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+          # No lockfile in the repository (see .gitignore): key the download cache on package.json.
           cache: npm
+          cache-dependency-path: package.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -211,7 +215,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build UI
         run: |
-          npm ci --legacy-peer-deps --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
       - name: Set Cargo version
         run: |
