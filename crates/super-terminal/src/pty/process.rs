@@ -119,18 +119,19 @@ pub fn spawn_pty(
     Ok(())
 }
 
-/// Resize a PTY.
-pub fn resize_pty(terminal_id: i64, cols: u16, rows: u16, pty_map: &PtyMap) -> Result<()> {
+/// Resize a PTY. False if the terminal has no running PTY.
+pub fn resize_pty(terminal_id: i64, cols: u16, rows: u16, pty_map: &PtyMap) -> Result<bool> {
     let map = pty_map.lock().unwrap();
-    if let Some(process) = map.get(&terminal_id) {
-        process.master.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })?;
-    }
-    Ok(())
+    let Some(process) = map.get(&terminal_id) else {
+        return Ok(false);
+    };
+    process.master.resize(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })?;
+    Ok(true)
 }
 
 /// Write data to a PTY.

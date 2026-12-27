@@ -91,7 +91,9 @@ pub async fn handle(
 
             if let Some(m) = meta {
                 let (cols, rows) = req_size(m)?;
-                resize_pty(id, cols, rows, &state.pty_map)?;
+                if resize_pty(id, cols, rows, &state.pty_map)? {
+                    emit_size(state, id, project_id, cols, rows);
+                }
                 return Ok(());
             }
 
@@ -251,6 +253,31 @@ pub async fn handle(
 /// paste, application cursor keys/keypad; show the cursor and reset colours.
 const FRESH_PROCESS_RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h\x1b[0m";
 
+/// Start of a size marker: `ESC ] 7807 ; COLS ; ROWS BEL`, a private OSC that terminals
+/// ignore. Written into a terminal's output whenever its PTY size changes, so a replay
+/// of the logs can resize the view at the same points: programs that redraw in place
+/// (Claude Code) move the cursor by amounts that are only right at the width they drew
+/// for. The terminal view (MyTerminal.tsx) reads them.
+const SIZE_MARKER_PREFIX: &str = "\x1b]7807;";
+
+fn size_marker(cols: u16, rows: u16) -> String {
+    format!("{SIZE_MARKER_PREFIX}{cols};{rows}\x07")
+}
+
+/// Record a new PTY size in the terminal's output, if it changed.
+fn emit_size(state: &AppState, terminal_id: i64, project_id: i64, cols: u16, rows: u16) {
+    let output = state.output.terminal(terminal_id);
+    if !output.set_size(cols, rows) {
+        return;
+    }
+    let data = size_marker(cols, rows);
+    let group = project_id.to_string();
+    output.emit(&state.output, &data, |seq| {
+        let msg = WsBroadcast::new("terminal-data", json!({ "data": data, "id": terminal_id, "seq": seq }));
+        state.broadcaster.send_to_group(&group, &msg.to_json());
+    });
+}
+
 /// Most recent log bytes restored per terminal: enough to fill a 10000-line scrollback
 /// with ordinary output. Older saved output stays on disk (see `cleanup`).
 const MAX_RESTORED_LOG_BYTES: usize = 2_000_000;
@@ -271,27 +298,51 @@ struct TerminalSnapshot<'a> {
 }
 
 /// Keep the most recent `budget` bytes of `logs` (oldest first), cutting the oldest
-/// kept entry at a character boundary.
+/// kept entry at a character boundary. The size the kept output starts at goes in
+/// front: the last size marker in what was cut off.
 fn crop_logs(logs: Vec<String>, budget: usize) -> Vec<String> {
     let mut kept = Vec::new();
     let mut remaining = budget;
-    for log in logs.into_iter().rev() {
+    let mut older = logs.into_iter().rev();
+    let mut size = None;
+    for log in older.by_ref() {
         if log.len() <= remaining {
             remaining -= log.len();
             kept.push(log);
             continue;
         }
+        let mut start = log.len() - remaining;
+        while !log.is_char_boundary(start) {
+            start += 1;
+        }
+        if let Some((at, end)) = last_size_marker(&log, start) {
+            size = Some(log[at..end].to_string());
+            // Don't keep the tail of a marker the cut went through.
+            start = start.max(end);
+        }
         if remaining > 0 {
-            let mut start = log.len() - remaining;
-            while !log.is_char_boundary(start) {
-                start += 1;
-            }
             kept.push(log[start..].to_string());
         }
         break;
     }
+    if size.is_none() {
+        size = older.find_map(|log| last_size_marker(&log, log.len()).map(|(at, end)| log[at..end].to_string()));
+    }
+    kept.extend(size);
     kept.reverse();
     kept
+}
+
+/// Byte range of the last complete size marker in `log` that starts before `before`.
+fn last_size_marker(log: &str, before: usize) -> Option<(usize, usize)> {
+    let mut search = &log[..before];
+    loop {
+        let at = search.rfind(SIZE_MARKER_PREFIX)?;
+        if let Some(len) = log[at..].find('\x07') {
+            return Some((at, at + len + 1));
+        }
+        search = &search[..at];
+    }
 }
 
 /// Spawn a PTY and start streaming its output to WebSocket clients.
@@ -364,6 +415,11 @@ fn spawn_and_stream(
         // (mouse reporting, alternate screen, ...). Saved with the logs so replays reset
         // them too; otherwise mouse moves after a reload send escape codes to the shell.
         emit(FRESH_PROCESS_RESET);
+        // And its logs start with its size (see `SIZE_MARKER_PREFIX`).
+        output.reset_size();
+        if output.set_size(cols, rows) {
+            emit(&size_marker(cols, rows));
+        }
         let mut unsaved = true;
         flush(&mut unsaved);
 
@@ -449,5 +505,25 @@ mod tests {
         // Never cuts inside a multi-byte character.
         assert_eq!(crop_logs(vec!["xé".to_string()], 1), vec![""]);
         assert_eq!(crop_logs(vec!["éa".to_string()], 2), vec!["a"]);
+    }
+
+    #[test]
+    fn crop_starts_at_the_last_dropped_size() {
+        let m80 = size_marker(80, 24);
+        let m120 = size_marker(120, 30);
+        // Nothing dropped: unchanged.
+        let logs = vec![format!("{m80}aaaa"), "bbbb".to_string()];
+        assert_eq!(crop_logs(logs.clone(), 100), logs);
+        // Marker in a dropped entry.
+        let logs = vec![format!("{m80}aa{m120}aa"), "bbbb".to_string()];
+        assert_eq!(crop_logs(logs, 4), vec![m120.clone(), "bbbb".to_string()]);
+        // Marker in the dropped part of the cut entry.
+        let logs = vec![format!("{m80}aaaa{m120}bbbb")];
+        assert_eq!(crop_logs(logs, 2), vec![m120.clone(), "bb".to_string()]);
+        // The cut goes through a marker: keep it whole, not its tail.
+        let logs = vec![format!("aaaa{m120}bbbb")];
+        assert_eq!(crop_logs(logs, 6), vec![m120.clone(), "bbbb".to_string()]);
+        // No marker anywhere.
+        assert_eq!(crop_logs(vec!["aaaa".to_string(), "bbbb".to_string()], 4), vec!["bbbb"]);
     }
 }

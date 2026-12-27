@@ -44,6 +44,8 @@ pub struct TerminalOutput {
     /// while taking a snapshot.
     saved: tokio::sync::Mutex<u64>,
     unsaved: Mutex<Unsaved>,
+    /// PTY size last recorded in the output (see `size_marker`).
+    size: Mutex<Option<(u16, u16)>>,
 }
 
 /// Broadcast but not yet saved, oldest first.
@@ -62,6 +64,20 @@ impl TerminalOutput {
         broadcast(seq);
         unsaved.chunks.push_back((seq, data.to_string()));
         unsaved.last_seq = seq;
+    }
+
+    /// Record that the PTY is now `cols`×`rows`. True if that differs from the size
+    /// recorded last, i.e. a size marker should go into the output.
+    pub fn set_size(&self, cols: u16, rows: u16) -> bool {
+        let mut size = self.size.lock().unwrap();
+        let changed = *size != Some((cols, rows));
+        *size = Some((cols, rows));
+        changed
+    }
+
+    /// A new process starts: its output must record its size again.
+    pub fn reset_size(&self) {
+        *self.size.lock().unwrap() = None;
     }
 
     /// Sequence number of the newest chunk (to save up to).
@@ -135,6 +151,16 @@ mod tests {
         assert_eq!(*sent.lock().unwrap(), vec![1, 2, 3]);
         // Saving again is a no-op for what's saved.
         out.save_upto(2, |_| async { panic!("nothing to save") }).await.unwrap();
+    }
+
+    #[test]
+    fn size_changes_only_when_different() {
+        let out = TerminalOutput::default();
+        assert!(out.set_size(80, 24));
+        assert!(!out.set_size(80, 24));
+        assert!(out.set_size(100, 24));
+        out.reset_size();
+        assert!(out.set_size(100, 24), "a new process records its size again");
     }
 
     #[tokio::test]

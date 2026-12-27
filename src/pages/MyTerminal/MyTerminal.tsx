@@ -35,6 +35,7 @@ import { ContextMenuContextProvider, ItemType } from "../Project/Project";
 import { hasSomeParentTheClass } from "../../utils/dom";
 import { Drawer } from "../components/Drawer";
 import { CommandMarks, trackCommands } from "../../utils/commandMarks";
+import { SIZE_MARKER_OSC, splitAtSizes } from "../../utils/sizeMarkers";
 import { reportError, showInfo } from "../../utils/notify";
 import { shellQuote, uploadFile } from "../../utils/upload";
 import { BusEvent, focusIsForTerminal, itemIsForTerminal, useBusEvent, useBusItems } from "../../services/bus";
@@ -545,33 +546,19 @@ export const MyTerminal = memo(
         };
         container.addEventListener("click", onClick);
 
-        // Write restored logs. xterm answers queries in them (background colour, cursor
-        // position, device attributes, as Claude Code sends) when it parses them, which is
-        // later; those answers must not be typed into the shell. Input is ignored until
-        // the replay has been parsed.
+        // Restored logs are replayed until this is false. xterm answers queries in them
+        // (background colour, cursor position, device attributes, as Claude Code sends)
+        // when it parses them, which is later; those answers must not be typed into the
+        // shell, so input is ignored until the replay has been parsed. The view isn't
+        // fitted to its container meanwhile: the replay sets the sizes.
         let replaying = true;
-        terminal.logs?.forEach(({ log }) => {
-          xterm.write(log);
-        });
-        // Replayed output may have switched on mouse reporting for a program that is no
-        // longer running (e.g. the shell was restarted); mouse moves would then type
-        // escape codes into the shell. Mouse-driven programs normally use the alternate
-        // screen, so mouse reporting on the normal screen after a replay is stale.
-        // (Servers also emit a reset whenever they start a new shell.)
-        xterm.write("", () => {
-          replaying = false;
-          if (xterm.modes.mouseTrackingMode !== "none" && xterm.buffer.active.type === "normal") {
-            xterm.write(MOUSE_REPORTING_OFF);
-          }
-        });
-        // Live output, subscribed in the same task the snapshot was written in so nothing
-        // falls in between; output that arrived before this view existed (and isn't in
-        // the snapshot) is delivered first.
-        const unsubscribe = conn.onTerminalData(terminal.id, (data) => xterm.write(data), terminal.seq);
+        let disposed = false;
 
         // Keep the PTY size in sync with the visible terminal.
         let lastSentSize = "";
         const sendSize = (force = false) => {
+          // The replay resizes the view to past sizes; those aren't the PTY's.
+          if (replaying) return;
           const size = `${xterm.cols}x${xterm.rows}`;
           if (!force && size === lastSentSize) return;
           lastSentSize = size;
@@ -589,6 +576,7 @@ export const MyTerminal = memo(
           });
         };
         const fit = () => {
+          if (replaying) return false;
           // Hidden or not laid out yet: fitting would produce a bogus size.
           if (!container.offsetWidth || !container.offsetHeight) return false;
           try {
@@ -605,6 +593,47 @@ export const MyTerminal = memo(
         };
         const sendSizeDebounced = debounce(() => sendSize(), 200);
         xterm.onResize(sendSizeDebounced);
+
+        // Size markers in live output: the view already has that size.
+        xterm.parser.registerOscHandler(SIZE_MARKER_OSC, () => true);
+
+        // Live output that arrives during the replay waits for it.
+        const pendingLive: string[] = [];
+        const finishReplay = () => {
+          if (disposed) return;
+          replaying = false;
+          // Replayed output may have switched on mouse reporting for a program that is no
+          // longer running (e.g. the shell was restarted); mouse moves would then type
+          // escape codes into the shell. Mouse-driven programs normally use the alternate
+          // screen, so mouse reporting on the normal screen after a replay is stale.
+          // (Servers also emit a reset whenever they start a new shell.)
+          if (xterm.modes.mouseTrackingMode !== "none" && xterm.buffer.active.type === "normal") {
+            xterm.write(MOUSE_REPORTING_OFF);
+          }
+          pendingLive.splice(0).forEach((data) => xterm.write(data));
+          // From the last replayed size to the container's: xterm reflows the screen the
+          // way it would have live.
+          syncSize();
+        };
+        // Replay at the sizes the output was written at (see sizeMarkers.ts). xterm resizes
+        // at once but parses writes later, so each resize waits for the output before it.
+        const segments = splitAtSizes(terminal.logs?.map(({ log }) => log).join("") ?? "");
+        const replay = (index: number) => {
+          if (disposed) return;
+          const segment = segments[index];
+          if (!segment) return finishReplay();
+          if (segment.size) xterm.resize(segment.size.cols, segment.size.rows);
+          xterm.write(segment.data, () => replay(index + 1));
+        };
+        replay(0);
+        // Live output, subscribed in the same task the snapshot was taken in so nothing
+        // falls in between; output that arrived before this view existed (and isn't in
+        // the snapshot) is delivered first.
+        const unsubscribe = conn.onTerminalData(
+          terminal.id,
+          (data) => (replaying ? pendingLive.push(data) : xterm.write(data)),
+          terminal.seq,
+        );
 
         // Send input to server
         xterm.onData((message: string) => {
@@ -623,7 +652,6 @@ export const MyTerminal = memo(
 
         setState({ xterm, addons, marks });
 
-        fit();
         // Once the layout has settled (grid placement, fonts).
         let settleFrame: number | null = requestAnimationFrame(() => {
           settleFrame = requestAnimationFrame(() => {
@@ -656,6 +684,7 @@ export const MyTerminal = memo(
         resizeObserver.observe(container);
 
         return () => {
+          disposed = true;
           unsubscribe();
           setState(null);
           resizeObserver.disconnect();
