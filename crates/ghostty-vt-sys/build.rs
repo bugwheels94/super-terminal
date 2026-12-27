@@ -54,6 +54,11 @@ fn main() {
             .arg("--system")
             .arg(&deps)
             .args(["-Doptimize=ReleaseFast", "-Dcpu=baseline", "-Dstrip=true"])
+            .arg(format!("-Dlib-version-string={VERSION}"))
+            // Ghostty's build reads its version from git when it's in a repository. The
+            // unpacked source sits in this repository's target/, so it would find our
+            // release tags (v4.0.0-beta.1) and panic; keep git from looking above it.
+            .env("GIT_CEILING_DIRECTORIES", src.parent().unwrap_or(&src))
             // A cache of its own: Zig 0.17's `--system` can crash on archives other
             // builds leave in the global cache (see PACKAGING-LIBGHOSTTY.md).
             .env("ZIG_GLOBAL_CACHE_DIR", out.join("zig-global-cache"))

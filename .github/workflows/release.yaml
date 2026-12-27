@@ -90,6 +90,23 @@ jobs:
         run: npm --no-git-tag-version version $env:VERSION
         env:
           VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
+      # MSI versions are numeric (major.minor.patch.build), so a pre-release such as
+      # 4.0.0-beta.1 gets the MSI version 4.0.0.1.
+      - name: Set MSI version (Windows pre-releases)
+        if: matrix.platform == 'windows-latest' && contains(needs.semantic-release.outputs.new_release_version, '-')
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const [, base, build] = process.env.VERSION.match(/^(\d+\.\d+\.\d+)-.*?(\d+)$/);
+            const path = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(path, "utf8"));
+            conf.bundle.windows = { ...conf.bundle.windows, wix: { ...conf.bundle.windows?.wix, version: `${base}.${build}` } };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2) + "\n");
+            console.log(`MSI version ${base}.${build}`);
+          '
+        env:
+          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
       # Sign with a fixed self-signed certificate when one is configured. macOS keeps
       # permissions given to the app (Accessibility, Input Monitoring, ...) across
       # updates signed by the same certificate; ad-hoc signed builds lose them on every
