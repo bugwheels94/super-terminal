@@ -42,7 +42,7 @@ spoon.SuperTerminal:bindHotkeys({ toggle = { { "ctrl", "alt" }, "space" } })
 `desktop` is the number of the desktop showing the project's window (from its title
 `<project> | Super Terminal`).
 
-Methods: `showOverlay`, `hideOverlay`, `toggleOverlay`, `count`, `menuItems`, `jumpToProject`,
+Methods: `showOverlay`, `hideOverlay`, `toggleOverlay`, `count`, `menuItems`, `desktopProjects` (desktop → project), `jumpToProject`,
 `publish`, `noteHotkey`, `stop`.
 
 ## Limits

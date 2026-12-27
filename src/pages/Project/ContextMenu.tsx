@@ -1,5 +1,5 @@
 import { useState, useRef, useContext, useEffect, useMemo, ReactNode, forwardRef } from 'react';
-import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder, BsHddNetwork } from 'react-icons/bs';
+import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder, BsHddNetwork, BsWindowStack } from 'react-icons/bs';
 import { useNavigate } from 'react-router-dom';
 import { confirmDialog } from '../../utils/dialog';
 import { reportError } from '../../utils/notify';
@@ -24,6 +24,8 @@ function ContextMenu({
 	setScriptVisible,
 	setConnectionsOpen,
 	remotes,
+	minimizedCount,
+	restoreAll,
 }: {
 	project: Project;
 	setMainCommandCounter: React.Dispatch<React.SetStateAction<number>>;
@@ -31,6 +33,9 @@ function ContextMenu({
 	setScriptVisible: React.Dispatch<React.SetStateAction<boolean>>;
 	setConnectionsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 	remotes: ProjectRemote[];
+	/** Minimized terminals of this project, and a way to restore them all. */
+	minimizedCount: number;
+	restoreAll: () => void;
 }) {
 	const { data: connections } = useGetConnections();
 	const navigate = useNavigate();
@@ -94,6 +99,15 @@ function ContextMenu({
 						setScriptVisible(true);
 					},
 				},
+				...(minimizedCount > 0
+					? [
+							{
+								title: `Restore Minimized Terminals (${minimizedCount})`,
+								icon: <BsWindowStack style={{ verticalAlign: 'middle' }} />,
+								onClick: restoreAll,
+							},
+					  ]
+					: []),
 				{
 					title: 'Run Main Command in all Terminals',
 					icon: <BsPlay style={{ verticalAlign: 'middle' }} />,
@@ -170,6 +184,8 @@ function ContextMenu({
 			deleteProjectRunningStatus,
 			navigate,
 			project.id,
+			minimizedCount,
+			restoreAll,
 		]
 	);
 

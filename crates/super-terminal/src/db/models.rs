@@ -167,7 +167,7 @@ pub struct ProjectRemote {
     pub connection_id: i64,
     pub remote_project_slug: String,
     pub position: i64,
-    /// Last known terminals of the remote project, as JSON `[{id, title}]`.
+    /// Last known terminals of the remote project, as JSON `[{id, title, minimized}]`.
     #[serde(rename = "cachedTerminals", serialize_with = "serialize_json_text")]
     pub terminals_cache: Option<String>,
 }

@@ -58,7 +58,7 @@ export type ProjectRemote = {
   cachedTerminals?: CachedRemoteTerminal[] | null;
 };
 
-export type CachedRemoteTerminal = { id: number; title: string | null };
+export type CachedRemoteTerminal = { id: number; title: string | null; minimized?: boolean };
 
 /** Remember a remote project's terminals for the next start. */
 export const cacheRemoteTerminals = (remoteId: number, terminals: CachedRemoteTerminal[]) =>

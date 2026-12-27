@@ -78,7 +78,11 @@ export function useRemoteTerminals(remotes: ProjectRemote[]): RemoteTerminalsRes
 function useRememberRemoteTerminals(remotes: ProjectRemote[], data: (RemoteProjectData | undefined)[]) {
   const queryClient = useQueryClient();
   const lists = data.map((d) =>
-    d ? JSON.stringify(d.terminals.map((t): CachedRemoteTerminal => ({ id: t.id, title: t.title ?? null }))) : null,
+    d
+      ? JSON.stringify(
+          d.terminals.map((t): CachedRemoteTerminal => ({ id: t.id, title: t.title ?? null, minimized: !!t.minimized })),
+        )
+      : null,
   );
   const key = lists.join("|");
   useEffect(() => {

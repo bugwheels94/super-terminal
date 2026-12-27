@@ -93,6 +93,14 @@ export const useGetTerminalCommands = (
   );
 };
 
+/** Minimize or restore a terminal. Its server saves it and broadcasts the change to every window. */
+export const setTerminalMinimized = (conn: Connection, projectId: number, id: number, minimized: boolean) =>
+  conn.fetch(`patch:terminal`, {
+    namespace: "terminal",
+    data: { id, projectId, terminal: { minimized } },
+    forget: true,
+  });
+
 export const postTerminal = (conn: Connection, projectId: number, terminal: Partial<Terminal> = {}) =>
   conn.fetch<Terminal>(`post:terminal`, {
     namespace: "terminal",

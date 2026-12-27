@@ -50,6 +50,7 @@ function obj:init()
   self.items, self.projects, self.running, self.pending = {}, {}, {}, {}
   self.reqId, self.retry = 0, 1
   self.seenDesktop = hs.settings.get(SETTINGS_KEY) or {}
+  self.winSlug = {}
   self.overlayVisible = false
   self.notifyQueue = {}
   self.tapDownAt, self.tapDirty, self.lastTap = nil, false, 0
@@ -76,6 +77,45 @@ function obj:_remember(slug, n)
     self.seenDesktop[slug] = n
     hs.settings.set(SETTINGS_KEY, self.seenDesktop)
   end
+end
+
+function obj:_forgetIfGone(slug)
+  for _, s in pairs(self.winSlug) do
+    if s == slug then return end
+  end
+  if self.seenDesktop[slug] then
+    self.seenDesktop[slug] = nil
+    hs.settings.set(SETTINGS_KEY, self.seenDesktop)
+  end
+end
+
+function obj:_track(win)
+  local id = win and win:id()
+  if not id then return end
+  local slug, old = self:_slugOf(win), self.winSlug[id]
+  self.winSlug[id] = slug
+  if old and old ~= slug then self:_forgetIfGone(old) end
+  self:_remember(slug, self:_desktopOf(win))
+end
+
+function obj:_untrack(win)
+  local id = win and win:id()
+  local old = id and self.winSlug[id]
+  if id then self.winSlug[id] = nil end
+  if old then self:_forgetIfGone(old) end
+end
+
+function obj:desktopProjects()
+  local map = {}
+  for slug, n in pairs(self.seenDesktop) do
+    if map[n] == nil then map[n] = slug end
+  end
+  for _, w in ipairs(self.windows and self.windows:getWindows() or {}) do
+    local slug = self:_slugOf(w)
+    local n = slug and self:_desktopOf(w)
+    if n then map[n] = slug end
+  end
+  return map
 end
 
 function obj:_onCurrentDesktop(win)
@@ -528,9 +568,14 @@ function obj:start(config)
     hs.window.filter.windowCreated, hs.window.filter.windowFocused,
     hs.window.filter.windowTitleChanged, hs.window.filter.windowInCurrentSpace,
   }, function(win)
-    self:_remember(self:_slugOf(win), self:_desktopOf(win))
+    self:_track(win)
     self:_changed()
   end)
+  self.windows:subscribe(hs.window.filter.windowDestroyed, function(win)
+    self:_untrack(win)
+    self:_changed()
+  end)
+  for _, w in ipairs(self.windows:getWindows()) do self:_track(w) end
 
   self:_createOverlay()
 

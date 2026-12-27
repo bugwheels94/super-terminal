@@ -1,7 +1,7 @@
 import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useState } from "react";
 import "xterm/css/xterm.css";
 import { createContext } from "react";
-import { getTerminalQueryKey, Terminal, useGetTerminals } from "../../services/terminals";
+import { getTerminalQueryKey, setTerminalMinimized, Terminal, useGetTerminals } from "../../services/terminals";
 import {
   usePutProject,
   usePatchProject,
@@ -13,14 +13,17 @@ import {
 import { MyTerminal } from "../MyTerminal/MyTerminal";
 import "./Project.css";
 import { useQueryClient } from "@tanstack/react-query";
-import { pool } from "../../utils/connection";
+import { Connection, pool } from "../../utils/connection";
 import { updateCached } from "../../utils/reactQueryPlus/cache";
 import { useTerminalBroadcasts } from "../../services/terminalBroadcasts";
 import {
+  connectConnection,
   useConnectionStatuses,
   useGetConnections,
   useGetProjectRemotes,
 } from "../../services/connections";
+import { itemIsForTerminal, useBusItems } from "../../services/bus";
+import { reportError } from "../../utils/notify";
 import { RemoteBroadcasts, RemotePlaceholder, useRemoteTerminals } from "./remoteTerminals";
 import ConnectionsDrawer from "../Connections/ConnectionsDrawer";
 import { useNavigate, useParams } from "react-router-dom";
@@ -234,6 +237,19 @@ function getGridLayout(total: number) {
 }
 const EMPTY_REMOTES: never[] = [];
 
+/** A grid tile; minimized ones are kept mounted (hidden) and shown as a chip in the dock. */
+type GridItem = {
+  key: string;
+  node: ReactNode;
+  minimized: boolean;
+  title: string;
+  connectionLabel?: string;
+  needsYou?: boolean;
+  /** Not connected yet: the chip connects instead of restoring. */
+  pending?: boolean;
+  restore: () => void;
+};
+
 function ProjectPage({ project, projectId }: { project: Project; projectId: number }) {
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [scriptVisible, setScriptVisible] = useState(false);
@@ -256,6 +272,9 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
   const { data: statuses } = useConnectionStatuses();
   const remoteResults = useRemoteTerminals(remotes || EMPTY_REMOTES);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const busItems = useBusItems();
+  const needsYou = (conn: Connection, terminalId: number) =>
+    busItems.some((i) => i.data?.state === "needs_input" && itemIsForTerminal(i, conn, terminalId));
 
   useTerminalBroadcasts(pool.local, (terminalProjectId, update) => {
     updateCached<Terminal[]>(queryClient, getTerminalQueryKey(terminalProjectId), update);
@@ -292,6 +311,87 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
   }, []);
   const noop = useCallback(() => {}, []);
 
+  // Lay out only once both lists are known, so the grid doesn't re-flow on start.
+  let items: GridItem[] | null = null;
+  if (terminalsFresh && !remotesPending) {
+    const list: GridItem[] = [];
+    (terminals || []).forEach((terminal) => {
+      list.push({
+        key: `local:${terminal.id}`,
+        minimized: !!terminal.minimized,
+        title: terminal.title || "Terminal",
+        needsYou: needsYou(pool.local, terminal.id),
+        restore: () => setTerminalMinimized(pool.local, project.id, terminal.id, false),
+        node: (
+          <MyTerminal
+            commandToExecute=""
+            setCommandToExecute={noop}
+            mainCommandCounter={mainCommandCounter}
+            projectId={project.id}
+            project={project}
+            terminal={terminal}
+            conn={pool.local}
+          />
+        ),
+      });
+    });
+    remoteResults.forEach(({ remote, conn, data, fresh }) => {
+      const connection = connections?.find((c) => c.id === remote.connectionId);
+      const connectionLabel = connection?.name ?? `connection ${remote.connectionId}`;
+      if (!data || !fresh) {
+        // One tile per terminal it had last time, so the layout doesn't jump on connect.
+        const cached = remote.cachedTerminals?.length ? remote.cachedTerminals : [null];
+        cached.forEach((terminal) => {
+          list.push({
+            key: `remote:${remote.id}:${terminal?.id ?? "pending"}`,
+            minimized: !!terminal?.minimized,
+            title: terminal?.title || remote.remoteProjectSlug || "Terminal",
+            connectionLabel,
+            pending: true,
+            restore: () => connectConnection(remote.connectionId).catch(reportError("Could not connect")),
+            node: (
+              <RemotePlaceholder
+                remote={remote}
+                connection={connection}
+                status={statuses?.[remote.connectionId]}
+                title={terminal?.title}
+              />
+            ),
+          });
+        });
+        return;
+      }
+      data.terminals.forEach((terminal) => {
+        list.push({
+          // Generation in the key: after a reconnect the terminal remounts and replays logs.
+          key: `${conn.id}:${terminal.id}:${data.generation}`,
+          minimized: !!terminal.minimized,
+          title: terminal.title || "Terminal",
+          connectionLabel,
+          needsYou: needsYou(conn, terminal.id),
+          restore: () => setTerminalMinimized(conn, data.remoteProjectId, terminal.id, false),
+          node: (
+            <MyTerminal
+              commandToExecute=""
+              setCommandToExecute={noop}
+              mainCommandCounter={mainCommandCounter}
+              projectId={data.remoteProjectId}
+              project={project}
+              terminal={terminal}
+              conn={conn}
+              connectionLabel={connectionLabel}
+            />
+          ),
+        });
+      });
+    });
+    items = list;
+  }
+  const minimizedItems = (items || []).filter((item) => item.minimized);
+  const layout = getGridLayout((items?.length ?? 0) - minimizedItems.length);
+  let shown = 0;
+  const restoreAll = () => minimizedItems.forEach((item) => !item.pending && item.restore());
+
   if (!projectId) return null;
   return (
     <>
@@ -313,6 +413,8 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
             setScriptVisible={setScriptVisible}
             setConnectionsOpen={setConnectionsOpen}
             remotes={remotes || EMPTY_REMOTES}
+            minimizedCount={minimizedItems.length}
+            restoreAll={restoreAll}
           />
         </Suspense>
       )}
@@ -328,87 +430,51 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
         />
       </Suspense>
 
-      {(() => {
-        // Lay out only once both lists are known, so the grid doesn't re-flow on start.
-        if (!terminalsFresh || remotesPending) return null;
-        const items: { key: string; node: ReactNode }[] = [];
-        (terminals || []).forEach((terminal) => {
-          items.push({
-            key: `local:${terminal.id}`,
-            node: (
-              <MyTerminal
-                commandToExecute=""
-                setCommandToExecute={noop}
-                mainCommandCounter={mainCommandCounter}
-                projectId={project.id}
-                project={project}
-                terminal={terminal}
-                conn={pool.local}
-              />
-            ),
-          });
-        });
-        remoteResults.forEach(({ remote, conn, data, fresh }) => {
-          const connection = connections?.find((c) => c.id === remote.connectionId);
-          if (!data || !fresh) {
-            // One tile per terminal it had last time, so the layout doesn't jump on connect.
-            const cached = remote.cachedTerminals?.length ? remote.cachedTerminals : [null];
-            cached.forEach((terminal) => {
-              items.push({
-                key: `remote:${remote.id}:${terminal?.id ?? "pending"}`,
-                node: (
-                  <RemotePlaceholder
-                    remote={remote}
-                    connection={connection}
-                    status={statuses?.[remote.connectionId]}
-                    title={terminal?.title}
-                  />
-                ),
-              });
-            });
-            return;
-          }
-          data.terminals.forEach((terminal) => {
-            items.push({
-              // Generation in the key: after a reconnect the terminal remounts and replays logs.
-              key: `${conn.id}:${terminal.id}:${data.generation}`,
-              node: (
-                <MyTerminal
-                  commandToExecute=""
-                  setCommandToExecute={noop}
-                  mainCommandCounter={mainCommandCounter}
-                  projectId={data.remoteProjectId}
-                  project={project}
-                  terminal={terminal}
-                  conn={conn}
-                  connectionLabel={connection?.name ?? `connection ${remote.connectionId}`}
-                />
-              ),
-            });
-          });
-        });
-        const { templateColumns, templateRows, positions } = getGridLayout(items.length);
-        return (
+      {items && (
+        <div className="terminal-page">
           <div
             className="terminal-grid"
-            style={{ gridTemplateColumns: templateColumns, gridTemplateRows: templateRows }}
+            style={{ gridTemplateColumns: layout.templateColumns, gridTemplateRows: layout.templateRows }}
           >
-            {items.map((item, index) => (
-              <div
-                key={item.key}
-                style={{
-                  display: "flex",
-                  minHeight: 0,
-                  gridColumn: positions[index].col,
-                  gridRow: positions[index].row,
-                }}
-              >
-                {item.node}
-              </div>
-            ))}
+            {items.map((item) => {
+              const position = item.minimized ? undefined : layout.positions[shown++];
+              return (
+                <div
+                  key={item.key}
+                  style={
+                    position
+                      ? { display: "flex", minHeight: 0, gridColumn: position.col, gridRow: position.row }
+                      : { display: "none" }
+                  }
+                >
+                  {item.node}
+                </div>
+              );
+            })}
+            {minimizedItems.length > 0 && minimizedItems.length === items.length && (
+              <div className="terminal-grid-empty">All terminals are minimized. Click one below to restore it.</div>
+            )}
           </div>
-        );
-      })()}
+          {minimizedItems.length > 0 && (
+            <div className="terminal-dock">
+              {minimizedItems.map((item) => (
+                <button
+                  key={item.key}
+                  className={`terminal-dock-chip${item.needsYou ? " terminal-dock-chip--needs-you" : ""}${item.pending ? " terminal-dock-chip--pending" : ""}`}
+                  title={item.pending ? "Not connected yet: click to connect" : "Restore"}
+                  onClick={item.restore}
+                >
+                  {item.connectionLabel && <span className="terminal-connection-badge">{item.connectionLabel}</span>}
+                  <span className="terminal-dock-title">
+                    {item.needsYou && "🔔 "}
+                    {item.title}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

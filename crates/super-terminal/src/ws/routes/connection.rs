@@ -164,7 +164,8 @@ async fn route(state: &AppState, name: &str, data: &Value) -> Result<Value> {
                 .filter_map(|t| {
                     let id = t.get("id")?.as_i64()?;
                     let title = t.get("title").and_then(|v| v.as_str());
-                    Some(json!({ "id": id, "title": title }))
+                    let minimized = t.get("minimized").and_then(|v| v.as_bool()).unwrap_or(false);
+                    Some(json!({ "id": id, "title": title, "minimized": minimized }))
                 })
                 .collect();
             queries::set_project_remote_terminals(&state.pool, id, &Value::Array(terminals).to_string()).await?;

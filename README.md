@@ -140,6 +140,8 @@ npm run tauri build                  # Build desktop app
 cargo build --release -p super-terminal  # Build headless server
 ```
 
+**macOS signing.** Ad-hoc signed builds lose macOS permissions (Accessibility, Input Monitoring) on every update, and so do programs started from their terminals. Releases are signed with a fixed self-signed certificate when the `MACOS_CERTIFICATE` (base64 `.p12`) and `MACOS_CERTIFICATE_PASSWORD` secrets are set. To sign a local build with it: `APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build`.
+
 ## License
 
 MIT

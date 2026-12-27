@@ -20,13 +20,14 @@ import {
   useDeleteTerminal,
   useGetTerminalCommands,
   useCloneTerminal,
+  setTerminalMinimized,
 } from "../../services/terminals";
 import { ITheme, Terminal as XTerm } from "xterm";
 import { useState } from "react";
 import { Project } from "../../services/project";
 import { connectConnection } from "../../services/connections";
 import { createPortal } from "react-dom";
-import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown, BsChevronUp, BsChevronDown, BsClipboard } from "react-icons/bs";
+import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown, BsChevronUp, BsChevronDown, BsClipboard, BsDashLg } from "react-icons/bs";
 import { FiCopy } from "react-icons/fi";
 import { ShellScript, useGetProjectScripts } from "../../services/shellScript";
 import { ShellScriptExecution } from "./ShellScriptExecution";
@@ -229,6 +230,9 @@ export const MyTerminal = memo(
             case "delete":
               deleteTerminal();
               break;
+            case "minimize":
+              setTerminalMinimized(conn, projectId, terminal.id, true);
+              break;
             case "editor":
               setIsCommandEditorVisible(true);
               break;
@@ -241,6 +245,8 @@ export const MyTerminal = memo(
           patchTerminal,
           setIsCommandEditorVisible,
           terminal.id,
+          conn,
+          projectId,
         ],
       );
 
@@ -265,17 +271,32 @@ export const MyTerminal = memo(
       );
       // `ui/focus` (e.g. sent by Hammerspoon after switching desktops): focus and flash.
       const [flash, setFlash] = useState(false);
+      const focusAndFlash = useCallback(() => {
+        stateRef.current?.xterm.focus();
+        containerRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        setFlash(true);
+        setTimeout(() => setFlash(false), 1200);
+      }, []);
+      const minimized = !!terminal.minimized;
       const onFocusEvent = useCallback(
         (event: BusEvent) => {
           if (!focusIsForTerminal(event.data, conn, terminal.id)) return;
-          stateRef.current?.xterm.focus();
-          containerRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-          setFlash(true);
-          setTimeout(() => setFlash(false), 1200);
+          // Restoring focuses it (below), once it's shown.
+          if (minimized) setTerminalMinimized(conn, projectId, terminal.id, false);
+          else focusAndFlash();
         },
-        [conn, terminal.id],
+        [conn, terminal.id, projectId, minimized, focusAndFlash],
       );
       useBusEvent("ui/focus", onFocusEvent);
+      // Just restored (from the dock, `ui/focus` or another window): focus it once it's laid out.
+      const wasMinimizedRef = useRef(minimized);
+      useEffect(() => {
+        const restored = wasMinimizedRef.current && !minimized;
+        wasMinimizedRef.current = minimized;
+        if (!restored) return;
+        const frame = requestAnimationFrame(focusAndFlash);
+        return () => cancelAnimationFrame(frame);
+      }, [minimized, focusAndFlash]);
       /** Buffer line that was right-clicked: "Copy command output" copies that command. */
       const contextLineRef = useRef<number | undefined>(undefined);
       const commandAction = useCallback((action: "previous" | "next" | "copy") => {
@@ -368,6 +389,11 @@ export const MyTerminal = memo(
               title: "Terminal Settings",
               icon: <BsGear style={{ verticalAlign: "middle" }} />,
               onClick: () => executeCommandRef.current("settings"),
+            },
+            {
+              title: "Minimize Terminal",
+              icon: <BsDashLg style={{ verticalAlign: "middle" }} />,
+              onClick: () => executeCommandRef.current("minimize"),
             },
             {
               title: "Execute Shell Script",
@@ -704,6 +730,9 @@ export const MyTerminal = memo(
               )}
             </span>
             <div className="terminal-actions">
+              <button title="Minimize" onClick={() => executeCommand("minimize")}>
+                <BsDashLg />
+              </button>
               <button title="Reload" onClick={() => executeCommand("restart")}>
                 <BsArrowRepeat />
               </button>

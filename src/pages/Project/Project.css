@@ -42,10 +42,69 @@ body {
 	overflow: hidden;
 	margin: 0;
 }
-.terminal-grid {
-	display: grid;
+.terminal-page {
+	display: flex;
+	flex-direction: column;
 	width: 100vw;
 	height: 100vh;
+}
+.terminal-grid {
+	display: grid;
+	flex: 1;
+	min-height: 0;
+}
+.terminal-grid-empty {
+	grid-column: 1 / -1;
+	grid-row: 1 / -1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: #777;
+	font-size: 13px;
+}
+/* Minimized terminals: one chip each, click to restore. */
+.terminal-dock {
+	display: flex;
+	gap: 4px;
+	padding: 3px 4px;
+	background: #e0e0e0;
+	border-top: 1px solid #c0c0c0;
+	overflow-x: auto;
+	flex-shrink: 0;
+}
+.terminal-dock-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 260px;
+	flex-shrink: 0;
+	padding: 1px 8px;
+	font-size: 12px;
+	line-height: 18px;
+	border: 1px solid #c0c0c0;
+	border-radius: 4px;
+	background: #f7f7f7;
+	color: #000;
+	cursor: pointer;
+}
+.terminal-dock-chip:hover {
+	background: #fff;
+}
+.terminal-dock-chip .terminal-connection-badge {
+	margin-right: 0;
+}
+.terminal-dock-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.terminal-dock-chip--pending {
+	opacity: 0.7;
+}
+.terminal-dock-chip--needs-you {
+	border-color: #fb923c;
+	background: #fed7aa;
+	color: #7c2d12;
 }
 .list-item:hover {
 	background-color: #efefef;
