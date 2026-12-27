@@ -45,8 +45,8 @@ export type BufferLine = {
 
 /**
  * The text of output lines: wrapped lines joined back, trailing blank lines dropped.
- * `promptSpill`: zsh marked the end of output where output that didn't end in a
- * newline left its PROMPT_SP marker (`%`, or `#` for root) at the end of the last line.
+ * `promptSpill`: output that didn't end in a newline left zsh's PROMPT_SP marker (`%`,
+ * or `#` for root) at the end of the last line (the server reports it as `eolMark`).
  */
 export function outputText(lines: BufferLine[], promptSpill = false): string {
 	const joined: string[] = [];
@@ -68,10 +68,11 @@ export function outputText(lines: BufferLine[], promptSpill = false): string {
 export type ScreenMarks = {
 	/** Rows of its screen and scrollback. */
 	total: number;
-	commands: { prompt: number; output: number | null }[];
+	/** `eolMark`: the output's last line ends with zsh's PROMPT_SP marker (see outputText). */
+	commands: { prompt: number; output: number | null; eolMark?: boolean }[];
 };
 
-export type MarkedCommand = { prompt: number; output?: number };
+export type MarkedCommand = { prompt: number; output?: number; eolMark?: boolean };
 
 /**
  * The server's command rows as rows of a view's buffer of `bufferLength` lines. Counted
@@ -81,6 +82,10 @@ export type MarkedCommand = { prompt: number; output?: number };
 export function toViewRows(marks: ScreenMarks, bufferLength: number): MarkedCommand[] {
 	const shift = bufferLength - marks.total;
 	return marks.commands
-		.map((c) => ({ prompt: c.prompt + shift, output: c.output === null ? undefined : c.output + shift }))
+		.map((c) => ({
+			prompt: c.prompt + shift,
+			output: c.output === null ? undefined : c.output + shift,
+			eolMark: !!c.eolMark,
+		}))
 		.filter((c) => c.prompt >= 0);
 }

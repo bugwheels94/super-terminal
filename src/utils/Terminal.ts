@@ -4,6 +4,7 @@
  * crates/super-terminal/src/screen), so views restore its snapshots exactly.
  */
 import { FitAddon, SearchAddon, Terminal, init, type ITerminalOptions } from 'ghostty-web';
+import { hostKeyAction } from './keys';
 
 /**
  * libghostty-vt version of the bundled engine (vendor/ghostty-web). Snapshots restore
@@ -39,6 +40,30 @@ const THEME = {
 	cursor: '#eff0f1',
 };
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
+/**
+ * Handle keys before the view does: `handler` first (false: the view ignores the key),
+ * then the keys the view handles itself (see keys.ts). A view has one handler, so set
+ * it through this.
+ */
+export function setKeyHandler(term: Terminal, handler?: (event: KeyboardEvent) => boolean) {
+	term.attachCustomKeyEventHandler((event) => {
+		if (handler?.(event) === false) return false;
+		const legacy = (term.wasmTerm?.getKittyKeyboardFlags() ?? 0) === 0;
+		const action = hostKeyAction(event, { mac: IS_MAC, legacy });
+		if (action === undefined) return true;
+		// Left to the app or browser: not prevented.
+		if (action === 'decline') return false;
+		if (event.type === 'keydown') {
+			event.preventDefault();
+			if ('send' in action) term.input(action.send, true);
+			else term.scrollPages(action.scroll);
+		}
+		return false;
+	});
+}
+
 /** A terminal view in `container`. `options.snapshot`: start from a server snapshot. */
 export function createTerminal(container: HTMLElement, options: ITerminalOptions) {
 	const term = new Terminal({
@@ -46,6 +71,8 @@ export function createTerminal(container: HTMLElement, options: ITerminalOptions
 		fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", monospace',
 		cursorBlink: true,
 		cursorStyle: 'underline',
+		// ghostty-web copies every selection by default; copy with Cmd/Ctrl+C instead.
+		copyOnSelect: false,
 		...options,
 		theme: { ...THEME, ...options.theme },
 	});
@@ -53,6 +80,7 @@ export function createTerminal(container: HTMLElement, options: ITerminalOptions
 	term.loadAddon(addons.fit);
 	term.loadAddon(addons.search);
 	term.open(container);
+	setKeyHandler(term);
 	term.focus();
-	return { xterm: term, addons };
+	return { term, addons };
 }

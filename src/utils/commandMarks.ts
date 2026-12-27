@@ -66,7 +66,6 @@ export function trackCommands(
 		flash(line);
 	};
 
-	/** `endCol`: the output ends mid-line there. */
 	const lineText = (y: number): BufferLine | undefined => {
 		const line = buffer().getLine(y);
 		if (!line) return undefined;
@@ -85,7 +84,7 @@ export function trackCommands(
 			const line = lineText(y);
 			if (line) lines.push(line);
 		}
-		return { text: outputText(lines), lines: Math.max(0, end - start) };
+		return { text: outputText(lines, command.eolMark), lines: Math.max(0, end - start) };
 	};
 
 	return {

@@ -1,12 +1,11 @@
 //! A terminal emulator on the server (libghostty-vt): it sees every byte a terminal's
 //! programs write and every resize, in order, so it always holds the screen as the
-//! terminal view shows it. Restores send its snapshot instead of replaying raw output,
-//! which is only right if the replay goes through the same sizes at the same points and
-//! starts at the start (see `ws::routes::terminal`, `SIZE_MARKER_PREFIX`).
+//! terminal view shows it. Restores send its snapshot.
 //!
 //! Snapshots are libghostty-vt's binary format: the terminal view (ghostty-web, the same
 //! library in WASM) restores them exactly, but only on the same library version
-//! (`VERSION`).
+//! (`VERSION`). `format` writes the screen as text with escape sequences, which any
+//! version can read back: what a new version starts from (see `screen`).
 
 
 use std::ffi::c_void;
@@ -35,7 +34,7 @@ fn check(result: sys::GhosttyResult, what: &str) -> Result<()> {
 }
 
 /// One terminal's screen. Not `Send`: libghostty-vt objects stay on the thread that
-/// made them (see `thread`).
+/// made them (see `screen`'s worker).
 pub struct Screen {
     term: sys::GhosttyTerminal,
 }
@@ -143,8 +142,6 @@ impl Screen {
 
     /// The active screen with its scrollback, as text (`vt`: with escape sequences that
     /// recreate its styles, cursor and modes on another terminal; long lines unwrapped).
-    /// For tests: views restore from `encode` snapshots.
-    #[cfg(test)]
     pub fn format(&self, vt: bool) -> Result<String> {
         let mut formatter = ptr::null_mut();
         check(unsafe { sys::ghostty_formatter_terminal_new(ptr::null(), &mut formatter, self.term) }, "formatter_new")?;
@@ -179,11 +176,76 @@ impl Screen {
 /// A command the shell integration marked (OSC 133), by row: 0 is the oldest row of
 /// the scrollback.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandRows {
     /// Where its prompt starts.
     pub prompt: u32,
     /// Where its output starts; None if it printed nothing (yet).
     pub output: Option<u32>,
+    /// Its output's last row ends with zsh's PROMPT_SP marker (`%`, or `#` for root, then
+    /// spaces to the right margin): output that didn't end in a newline. Not output.
+    pub eol_mark: bool,
+}
+
+/// What `commands_from_rows` needs to know about a row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowFacts {
+    /// `GHOSTTY_ROW_SEMANTIC_*`: a prompt starts on it, or continues on it.
+    pub prompt: i32,
+    /// It continues the row above (text wrapped at the right margin).
+    pub wrap_continuation: bool,
+    /// `GHOSTTY_CELL_SEMANTIC_*` of its first cell (blank cells count as output).
+    pub first_content: i32,
+    /// Something was written in its first cell.
+    pub first_written: bool,
+}
+
+/// The commands in a screen's rows (oldest first). `eol_mark(y)`: row `y` ends with
+/// zsh's PROMPT_SP marker; asked only of the last row before a prompt.
+///
+/// A command starts where a row is marked as a prompt (OSC 133 A). Its output starts at
+/// the first row after that which starts with output (after OSC 133 C). Shells that
+/// don't mark output (macOS's bash 3.2) leave everything after the prompt marked as
+/// prompt: there output starts on the first row below the prompt and the command typed
+/// at it, so a command that printed nothing looks like an empty Enter press.
+pub fn commands_from_rows(rows: &[RowFacts], eol_mark: impl Fn(u32) -> bool) -> Vec<CommandRows> {
+    let is_prompt = |r: &RowFacts| r.prompt == sys::GHOSTTY_ROW_SEMANTIC_PROMPT;
+    let Some(first_prompt) = rows.iter().position(is_prompt) else { return Vec::new() };
+    let marks_output = rows[first_prompt..].iter().any(|r| {
+        r.prompt == sys::GHOSTTY_ROW_SEMANTIC_NONE && r.first_written && r.first_content == sys::GHOSTTY_CELL_SEMANTIC_OUTPUT
+    });
+    let mut commands: Vec<CommandRows> = Vec::new();
+    for (y, row) in rows.iter().enumerate().skip(first_prompt) {
+        let y = y as u32;
+        if is_prompt(row) {
+            commands.push(CommandRows { prompt: y, output: None, eol_mark: false });
+            continue;
+        }
+        let Some(last) = commands.last_mut().filter(|c| c.output.is_none()) else { continue };
+        let starts_output = if marks_output {
+            row.prompt == sys::GHOSTTY_ROW_SEMANTIC_NONE && row.first_content == sys::GHOSTTY_CELL_SEMANTIC_OUTPUT
+        } else {
+            !row.wrap_continuation
+        };
+        if starts_output {
+            last.output = Some(y);
+        }
+    }
+    let next_prompts: Vec<u32> = commands.iter().skip(1).map(|c| c.prompt).collect();
+    for (command, next) in commands.iter_mut().zip(next_prompts) {
+        command.eol_mark = command.output.is_some_and(|output| output < next) && eol_mark(next - 1);
+    }
+    commands
+}
+
+/// Whether the text of a row's cells (`'\0'`: nothing written) ends with zsh's PROMPT_SP
+/// marker: `%` or `#`, then spaces written up to the right margin.
+pub fn ends_with_eol_mark(cells: impl DoubleEndedIterator<Item = char>) -> bool {
+    let mut from_right = cells.rev();
+    if from_right.next() != Some(' ') {
+        return false;
+    }
+    matches!(from_right.find(|&c| c != ' '), Some('%' | '#'))
 }
 
 impl Screen {
@@ -203,26 +265,47 @@ impl Screen {
         screen == sys::GHOSTTY_TERMINAL_SCREEN_ALTERNATE
     }
 
-    /// The row's prompt state and the semantic content of its first cell.
-    fn row_semantics(&self, y: u32) -> Option<(i32, i32)> {
+    /// The row and cell at (`x`, `y`), counting rows from the oldest in the scrollback.
+    fn cell_at(&self, x: u16, y: u32) -> Option<(sys::GhosttyRow, sys::GhosttyCell)> {
         let point = sys::GhosttyPoint {
             tag: sys::GHOSTTY_POINT_TAG_SCREEN,
-            value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x: 0, y } },
+            value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
         };
         let mut grid_ref = sys::GhosttyGridRef { node: ptr::null_mut(), x: 0, y: 0 };
         let (mut row, mut cell) = (0u64, 0u64);
-        let (mut prompt, mut content) = (0i32, 0i32);
         unsafe {
-            if sys::ghostty_terminal_grid_ref(self.term, point, &mut grid_ref) != sys::GHOSTTY_SUCCESS
-                || sys::ghostty_grid_ref_row(&grid_ref, &mut row) != sys::GHOSTTY_SUCCESS
-                || sys::ghostty_grid_ref_cell(&grid_ref, &mut cell) != sys::GHOSTTY_SUCCESS
-            {
-                return None;
-            }
-            sys::ghostty_row_get(row, sys::GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &mut prompt as *mut i32 as *mut c_void);
-            sys::ghostty_cell_get(cell, sys::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &mut content as *mut i32 as *mut c_void);
+            (sys::ghostty_terminal_grid_ref(self.term, point, &mut grid_ref) == sys::GHOSTTY_SUCCESS
+                && sys::ghostty_grid_ref_row(&grid_ref, &mut row) == sys::GHOSTTY_SUCCESS
+                && sys::ghostty_grid_ref_cell(&grid_ref, &mut cell) == sys::GHOSTTY_SUCCESS)
+                .then_some((row, cell))
         }
-        Some((prompt, content))
+    }
+
+    fn codepoint(cell: sys::GhosttyCell) -> char {
+        let mut codepoint = 0u32;
+        unsafe { sys::ghostty_cell_get(cell, sys::GHOSTTY_CELL_DATA_CODEPOINT, &mut codepoint as *mut u32 as *mut c_void) };
+        char::from_u32(codepoint).unwrap_or('\0')
+    }
+
+    fn row_facts(&self, y: u32) -> Option<RowFacts> {
+        let (row, cell) = self.cell_at(0, y)?;
+        let (mut prompt, mut wrap_continuation, mut first_content) = (0i32, false, 0i32);
+        unsafe {
+            sys::ghostty_row_get(row, sys::GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &mut prompt as *mut i32 as *mut c_void);
+            sys::ghostty_row_get(
+                row,
+                sys::GHOSTTY_ROW_DATA_WRAP_CONTINUATION,
+                &mut wrap_continuation as *mut bool as *mut c_void,
+            );
+            sys::ghostty_cell_get(cell, sys::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &mut first_content as *mut i32 as *mut c_void);
+        }
+        Some(RowFacts { prompt, wrap_continuation, first_content, first_written: Self::codepoint(cell) != '\0' })
+    }
+
+    fn row_ends_with_eol_mark(&self, y: u32) -> bool {
+        let cols = self.size().0;
+        let cells: Vec<char> = (0..cols).map(|x| self.cell_at(x, y).map_or('\0', |(_, cell)| Self::codepoint(cell))).collect();
+        ends_with_eol_mark(cells.into_iter())
     }
 
     /// The commands on the screen and its scrollback (none on the alternate screen, where
@@ -238,25 +321,10 @@ impl Screen {
         unsafe {
             sys::ghostty_terminal_get(self.term, sys::GHOSTTY_TERMINAL_DATA_CURSOR_Y, &mut cursor_y as *mut u16 as *mut c_void)
         };
-        let last_written = (total - self.size().1 as u32 + cursor_y as u32).min(total.saturating_sub(1));
-        let mut commands: Vec<CommandRows> = Vec::new();
-        for y in 0..=last_written {
-            let Some((prompt, content)) = self.row_semantics(y) else { continue };
-            match prompt {
-                sys::GHOSTTY_ROW_SEMANTIC_PROMPT => commands.push(CommandRows { prompt: y, output: None }),
-                sys::GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION => {}
-                _ => {
-                    // The first row after the prompt (and the command typed at it) that
-                    // starts with output.
-                    if let Some(last) = commands.last_mut().filter(|c| c.output.is_none()) {
-                        if content == sys::GHOSTTY_CELL_SEMANTIC_OUTPUT {
-                            last.output = Some(y);
-                        }
-                    }
-                }
-            }
-        }
-        (commands, total)
+        let rows_written = (total.saturating_sub(self.size().1 as u32) + cursor_y as u32 + 1).min(total);
+        // A row that can't be read ends the list: rows are numbered by position.
+        let rows: Vec<RowFacts> = (0..rows_written).map_while(|y| self.row_facts(y)).collect();
+        (commands_from_rows(&rows, |y| self.row_ends_with_eol_mark(y)), total)
     }
 }
 
@@ -315,6 +383,32 @@ mod tests {
         assert_eq!(text.matches("> prompt").count(), 1, "{text:?}");
     }
 
+    /// What zsh prints for a prompt: back to the line start, erase below, the prompt.
+    const PROMPT: &str = "\r\x1b[J$ ";
+
+    #[test]
+    fn a_new_process_keeps_a_killed_inline_programs_output() {
+        use crate::ws::routes::terminal::FRESH_PROCESS_RESET;
+        let mut screen = Screen::new(40, 10, 100).unwrap();
+        // Claude Code saves the cursor when it starts, then draws below it and is
+        // killed (the app quit) with its cursor in its input box, above its status.
+        screen.write(b"$ claude\r\n\x1b7\x1b[r\x1b8reply\r\n> input\r\nstatus\x1b[1A\r\x1b[2C");
+        screen.write(FRESH_PROCESS_RESET.as_bytes());
+        screen.write(PROMPT.as_bytes());
+        assert_eq!(text(&screen).trim_end(), "$ claude\nreply\n$");
+    }
+
+    #[test]
+    fn a_new_process_starts_where_a_killed_full_screen_program_started() {
+        use crate::ws::routes::terminal::FRESH_PROCESS_RESET;
+        let mut screen = Screen::new(40, 10, 100).unwrap();
+        // vim killed on the alternate screen with its cursor at the bottom.
+        screen.write(b"$ vim\r\n\x1b[?1049h\x1b[2J\x1b[Hfile\x1b[10;1H~");
+        screen.write(FRESH_PROCESS_RESET.as_bytes());
+        screen.write(PROMPT.as_bytes());
+        assert_eq!(text(&screen).trim_end(), "$ vim\n$");
+    }
+
     #[test]
     fn snapshots_round_trip() {
         let mut screen = Screen::new(30, 5, 1000).unwrap();
@@ -358,9 +452,9 @@ mod tests {
         assert_eq!(
             commands,
             vec![
-                CommandRows { prompt: 0, output: Some(1) },
-                CommandRows { prompt: 3, output: None },
-                CommandRows { prompt: 4, output: None },
+                CommandRows { prompt: 0, output: Some(1), eol_mark: false },
+                CommandRows { prompt: 3, output: None, eol_mark: false },
+                CommandRows { prompt: 4, output: None, eol_mark: false },
             ]
         );
         assert_eq!(total, 10);
@@ -372,8 +466,96 @@ mod tests {
         assert!(screen.commands().0.is_empty());
     }
 
+    /// `(prompt, output, eol_mark)` of the commands on a 20×10 screen after `bytes`.
+    fn commands_after(bytes: &[u8]) -> Vec<(u32, Option<u32>, bool)> {
+        let mut screen = Screen::new(20, 10, 100).unwrap();
+        screen.write(bytes);
+        screen.commands().0.into_iter().map(|c| (c.prompt, c.output, c.eol_mark)).collect()
+    }
+
+    // What shells print with the hooks from pty/shell_integration.rs, recorded on a
+    // 20-column terminal, for `printf foo` (no newline at the end), `echo 100%`, and the
+    // prompt after them.
+
+    #[test]
+    fn zsh_marks_output_without_a_newline_with_its_prompt_sp_marker() {
+        let sp = "\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m                   \r \r";
+        let prompt = "\x1b]133;A\x07\r\x1b[0m\x1b[27m\x1b[24m\x1b[J$ \x1b[K";
+        let zsh = format!(
+            "{sp}{prompt}\x1b[?2004hp\x08printf foo\x1b[?2004l\r\r\n\x1b]133;C\x07foo{sp}\x1b]133;D;0\x07{prompt}\
+             \x1b[?2004he\x08echo 100%\x1b[?2004l\r\r\n\x1b]133;C\x07100%\r\n{sp}\x1b]133;D;0\x07{prompt}"
+        );
+        // `foo%` and spaces on row 1: the `%` is the marker. `100%` ended in a newline.
+        assert_eq!(commands_after(zsh.as_bytes()), vec![(0, Some(1), true), (2, Some(3), false), (4, None, false)]);
+    }
+
+    #[test]
+    fn bash_output_without_a_newline_ends_before_the_prompt() {
+        let bash = "\x1b]133;D;0\x07\x1b]133;A\x07\x1b[?2004h$ printf foo\r\n\x1b[?2004l\r\x1b]133;C\x07foo\
+                    \x1b]133;D;0\x07\x1b]133;A\x07\x1b[?2004h$ echo 100%\r\n\x1b[?2004l\r\x1b]133;C\x07100%\r\n\
+                    \x1b]133;D;0\x07\x1b]133;A\x07\x1b[?2004h$ ";
+        // The prompt after `foo` starts a new row (libghostty-vt moves it there).
+        assert_eq!(commands_after(bash.as_bytes()), vec![(0, Some(1), false), (2, Some(3), false), (4, None, false)]);
+    }
+
+    #[test]
+    fn bash_3_without_output_marks() {
+        // macOS's bash 3.2 has no PS0, so no output marks: after the prompt mark, the
+        // command and its output are all marked as prompt.
+        let bash = "\x1b]133;D;0\x07\x1b]133;A\x07$ printf foo\r\nfoo\x1b]133;D;0\x07\x1b]133;A\x07$ echo 100%\r\n\
+                    100%\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+        // The last but one is an empty Enter press.
+        assert_eq!(
+            commands_after(bash.as_bytes()),
+            vec![(0, Some(1), false), (2, Some(3), false), (4, None, false), (5, None, false)]
+        );
+        // A command typed past the right margin: its output starts below where it wraps.
+        let long = format!("\x1b]133;A\x07$ echo {}\r\nhi\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ", "x".repeat(20));
+        assert_eq!(commands_after(long.as_bytes()), vec![(0, Some(2), false), (3, None, false)]);
+    }
+
+    fn row(prompt: i32, content: i32, written: bool) -> RowFacts {
+        RowFacts { prompt, wrap_continuation: false, first_content: content, first_written: written }
+    }
+
+    #[test]
+    fn commands_from_rows_rules() {
+        use sys::{
+            GHOSTTY_CELL_SEMANTIC_OUTPUT as OUT, GHOSTTY_CELL_SEMANTIC_PROMPT as P, GHOSTTY_ROW_SEMANTIC_NONE as NONE,
+            GHOSTTY_ROW_SEMANTIC_PROMPT as PROMPT, GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION as CONT,
+        };
+        let no_mark = |_| false;
+        // No prompt at all: no commands (output before the first prompt isn't one).
+        assert_eq!(commands_from_rows(&[row(NONE, OUT, true)], no_mark), vec![]);
+        // A two-line prompt: its second line isn't output.
+        let rows = [row(NONE, OUT, true), row(PROMPT, P, true), row(CONT, P, true), row(NONE, OUT, true), row(PROMPT, P, true)];
+        let commands = commands_from_rows(&rows, no_mark);
+        assert_eq!(commands.iter().map(|c| (c.prompt, c.output)).collect::<Vec<_>>(), vec![(1, Some(3)), (4, None)]);
+        // The marker is looked for on the row before the next prompt only, and only when
+        // the command has output.
+        let rows = [row(PROMPT, P, true), row(NONE, OUT, true), row(NONE, OUT, true), row(PROMPT, P, true), row(PROMPT, P, true)];
+        let commands = commands_from_rows(&rows, |y| {
+            assert_eq!(y, 2, "asked about row {y}");
+            true
+        });
+        assert_eq!(commands.iter().map(|c| c.eol_mark).collect::<Vec<_>>(), vec![true, false, false]);
+    }
+
+    #[test]
+    fn eol_marks() {
+        let cells = |s: &str| s.chars().collect::<Vec<_>>().into_iter();
+        assert!(ends_with_eol_mark(cells("foo%      ")));
+        assert!(ends_with_eol_mark(cells("#         ")));
+        // Not written up to the margin, or no marker before the spaces.
+        assert!(!ends_with_eol_mark(cells("100%\0\0\0\0\0\0")));
+        assert!(!ends_with_eol_mark(cells("100%")));
+        assert!(!ends_with_eol_mark(cells("foo       ")));
+        assert!(!ends_with_eol_mark(cells("")));
+    }
+
     #[test]
     fn rejects_garbage_snapshots() {
         assert!(Screen::decode(b"not a snapshot", 100).is_err());
     }
 }
+

@@ -74,9 +74,8 @@ export class Connection extends EventTarget {
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private terminalListeners = new Map<number, Set<TerminalDataListener>>();
 	/**
-	 * Output that arrived before a terminal's view subscribed (between the log snapshot
-	 * and the view mounting). Only from servers that number their output (`seq`), so it
-	 * can be matched against the snapshot.
+	 * Output that arrived before a terminal's view subscribed (between the screen
+	 * snapshot and the view mounting), matched against the snapshot by `seq`.
 	 */
 	private backlog = new Map<number, { chunks: TerminalChunk[]; bytes: number }>();
 	private backlogBytes = 0;
@@ -215,17 +214,15 @@ export class Connection extends EventTarget {
 
 	/**
 	 * Output of one terminal on this connection; returns an unsubscribe function.
-	 * `after`: sequence number the view's log snapshot goes up to. Output buffered since
-	 * then is delivered right away (call this right after writing the snapshot).
+	 * `after`: sequence number the view's screen snapshot goes up to. Output buffered
+	 * since then is delivered right away (call this right after restoring the snapshot).
 	 */
-	onTerminalData(terminalId: number, listener: TerminalDataListener, after?: number): () => void {
+	onTerminalData(terminalId: number, listener: TerminalDataListener, after: number): () => void {
 		const buffered = this.backlog.get(terminalId);
 		if (buffered) {
 			this.backlog.delete(terminalId);
 			this.backlogBytes -= buffered.bytes;
-			if (typeof after === 'number') {
-				buffered.chunks.filter((c) => c.seq > after).forEach((c) => listener(c.data));
-			}
+			buffered.chunks.filter((c) => c.seq > after).forEach((c) => listener(c.data));
 		}
 		let listeners = this.terminalListeners.get(terminalId);
 		if (!listeners) {

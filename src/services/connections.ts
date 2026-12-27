@@ -122,7 +122,7 @@ export async function confirmReinstall(connection: { id: number; name: string; s
     `Reinstall super-terminal-headless on ${host}?\n\n` +
       `Runs on the remote:\n${INSTALL_COMMAND}\n\n` +
       `The remote server is then restarted on the new binary, so shells in its terminals restart ` +
-      `(their logs are kept).`,
+      `(their screens are kept).`,
     { confirmLabel: "Reinstall" },
   );
   if (!ok) return;
@@ -166,7 +166,7 @@ export const deleteProjectRemote = (id: number) =>
 export type RemoteProjectData = {
   remoteProjectId: number;
   terminals: Terminal[];
-  /** Socket generation the data was loaded on; terminals remount (and replay logs) when it changes. */
+  /** Socket generation the data was loaded on; terminals remount (and restore their screens) when it changes. */
   generation: number;
 };
 

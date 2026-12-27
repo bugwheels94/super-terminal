@@ -160,22 +160,9 @@ pub async fn handle(
                 .send_to_client(client_id, &response.to_json());
         }
 
-        "delete:logs-archive" => {
-            let days = data
-                .get("days")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(7);
-            if let Err(e) = queries::delete_old_archives(&state.pool, days).await {
-                error!("Failed to delete old archives: {}", e);
-            }
-        }
-
-        "delete:project-logs" => {
+        // Forget what the project's terminals show (their saved screens included).
+        "delete:project-screens" => {
             let project_id = req_i64(data, "projectId")?;
-            if let Err(e) = queries::delete_project_logs(&state.pool, project_id).await {
-                error!("Failed to delete project logs: {}", e);
-            }
-            // The screens show the same output.
             state.screens.clear_project(project_id);
             if let Err(e) = queries::delete_project_screens(&state.pool, project_id).await {
                 error!("Failed to delete project screens: {}", e);

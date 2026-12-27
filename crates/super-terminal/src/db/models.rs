@@ -7,11 +7,9 @@ pub struct Project {
     pub slug: String,
     pub terminal_layout: String,
     pub font_size: Option<i64>,
-    pub number_of_logs_to_restore: Option<i64>,
     pub scrollback: Option<i64>,
     #[serde(serialize_with = "serialize_optional_json_string")]
     pub terminal_theme: Option<String>, // JSON string
-    pub max_log_size_mb: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -32,22 +30,6 @@ pub struct Terminal {
     pub startup_commands: Option<String>,
     pub startup_environment_variables: Option<String>,
     pub cwd: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct TerminalLog {
-    pub id: i64,
-    pub terminal_id: i64,
-    pub log: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct TerminalLogArchive {
-    pub id: i64,
-    pub terminal_id: i64,
-    pub log: String,
-    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -102,19 +84,6 @@ where
         }
         None => serializer.serialize_none(),
     }
-}
-
-/// Terminal with its logs attached (used in get:terminals response).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TerminalWithLogs {
-    #[serde(flatten)]
-    pub terminal: Terminal,
-    pub logs: Vec<LogEntry>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LogEntry {
-    pub log: String,
 }
 
 /// Command search result from FTS5.

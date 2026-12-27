@@ -22,7 +22,7 @@
 
 ## Features
 
-- **Session restoration** — terminals, logs, and scroll position survive reboots
+- **Session restoration** — terminals and their screens and scrollback survive reboots (macOS and Linux servers)
 - **Project workspaces** — group related terminals together, launch everything with one click
 - **Startup commands** — auto-run commands like `git config --user.name` when opening a project
 - **Environment variables** — set once per project, never type them again
@@ -30,7 +30,6 @@
 - **Themes** — apply any theme from [Windows Terminal Themes](https://windowsterminalthemes.dev/)
 - **Multiline input** — double-click any terminal to enter multiline commands (curl, etc.)
 - **Shell scripts** — save frequent commands and execute with a click
-- **Auto-cleanup** — configurable max log size per project, auto-deletes old logs
 - **LAN access** — run headless on a server, use from any browser on your network
 - **Oh My Zsh compatible**
 
@@ -148,7 +147,7 @@ npm run tauri build                  # Build desktop app
 cargo build --release -p super-terminal  # Build headless server
 ```
 
-**Zig 0.17** is needed to build on macOS and Linux (`brew install zig`, or [ziglang.org](https://ziglang.org/download/)). The server keeps each terminal's screen in [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulator as a C library. `crates/ghostty-vt-sys` downloads a pinned, checksummed release and builds it with Zig on the first build. Terminals are restored from its snapshots, so a restart brings back exactly the screen you left, including programs like Claude Code that redraw in place. Windows builds don't use it yet and replay saved output instead.
+**Zig 0.17** is needed to build on macOS and Linux (`brew install zig`, or [ziglang.org](https://ziglang.org/download/)). The server keeps each terminal's screen in [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulator as a C library. `crates/ghostty-vt-sys` downloads a pinned, checksummed release and builds it with Zig on the first build. Terminals are restored from its snapshots, so a restart brings back exactly the screen you left, including programs like Claude Code that redraw in place. Windows builds don't use it yet: their terminals start empty after a restart.
 
 **macOS signing.** Ad-hoc signed builds lose macOS permissions (Accessibility, Input Monitoring) on every update, and so do programs started from their terminals. Releases are signed with a fixed self-signed certificate when the `MACOS_CERTIFICATE` (base64 `.p12`) and `MACOS_CERTIFICATE_PASSWORD` secrets are set. To sign a local build with it: `APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build`.
 

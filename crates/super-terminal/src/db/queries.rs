@@ -151,34 +151,50 @@ pub async fn delete_terminal(pool: &SqlitePool, id: i64) -> Result<()> {
 
 // ─── Terminal Screens ───────────────────────────────────────────────────────
 
-/// A terminal's saved screen: (cols, rows, libghostty-vt version, snapshot).
-pub async fn get_terminal_screen(pool: &SqlitePool, terminal_id: i64) -> Result<Option<(u16, u16, String, Vec<u8>)>> {
-    let row: Option<(i64, i64, String, Vec<u8>)> =
-        sqlx::query_as("SELECT cols, rows, lib_version, snapshot FROM terminal_screens WHERE terminal_id = ?")
+/// A terminal's screen as its emulator saved it (see `screen`).
+pub struct SavedScreen {
+    pub cols: u16,
+    pub rows: u16,
+    /// libghostty-vt version that wrote `snapshot`.
+    pub lib_version: String,
+    pub snapshot: Vec<u8>,
+    /// The screen as text with escape sequences, readable by any version.
+    pub vt: Option<String>,
+}
+
+/// cols, rows, lib_version, snapshot, vt
+type ScreenRow = (i64, i64, String, Vec<u8>, Option<String>);
+
+pub async fn get_terminal_screen(pool: &SqlitePool, terminal_id: i64) -> Result<Option<SavedScreen>> {
+    let row: Option<ScreenRow> =
+        sqlx::query_as("SELECT cols, rows, lib_version, snapshot, vt FROM terminal_screens WHERE terminal_id = ?")
             .bind(terminal_id)
             .fetch_optional(pool)
             .await?;
-    Ok(row.map(|(cols, rows, version, snapshot)| (cols.clamp(1, u16::MAX as i64) as u16, rows.clamp(1, u16::MAX as i64) as u16, version, snapshot)))
+    let size = |n: i64| n.clamp(1, u16::MAX as i64) as u16;
+    Ok(row.map(|(cols, rows, lib_version, snapshot, vt)| SavedScreen {
+        cols: size(cols),
+        rows: size(rows),
+        lib_version,
+        snapshot,
+        vt,
+    }))
 }
 
-pub async fn save_terminal_screen(
-    pool: &SqlitePool,
-    terminal_id: i64,
-    (cols, rows): (u16, u16),
-    lib_version: &str,
-    snapshot: &[u8],
-) -> Result<()> {
+pub async fn save_terminal_screen(pool: &SqlitePool, terminal_id: i64, screen: &SavedScreen) -> Result<()> {
     sqlx::query(
-        "INSERT INTO terminal_screens (terminal_id, cols, rows, lib_version, snapshot, updated_at)
-         VALUES (?, ?, ?, ?, ?, datetime('now'))
+        "INSERT INTO terminal_screens (terminal_id, cols, rows, lib_version, snapshot, vt, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(terminal_id) DO UPDATE SET cols = excluded.cols, rows = excluded.rows,
-             lib_version = excluded.lib_version, snapshot = excluded.snapshot, updated_at = excluded.updated_at",
+             lib_version = excluded.lib_version, snapshot = excluded.snapshot, vt = excluded.vt,
+             updated_at = excluded.updated_at",
     )
     .bind(terminal_id)
-    .bind(cols as i64)
-    .bind(rows as i64)
-    .bind(lib_version)
-    .bind(snapshot)
+    .bind(screen.cols as i64)
+    .bind(screen.rows as i64)
+    .bind(&screen.lib_version)
+    .bind(&screen.snapshot)
+    .bind(&screen.vt)
     .execute(pool)
     .await?;
     Ok(())
@@ -192,157 +208,12 @@ pub async fn delete_terminal_screen(pool: &SqlitePool, terminal_id: i64) -> Resu
     Ok(())
 }
 
-// ─── Terminal Logs ──────────────────────────────────────────────────────────
-
-pub async fn save_terminal_log(pool: &SqlitePool, terminal_id: i64, log: &str) -> Result<()> {
-    sqlx::query("INSERT INTO terminal_logs (terminal_id, log) VALUES (?, ?)")
-        .bind(terminal_id)
-        .bind(log)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-pub async fn get_terminal_logs(
-    pool: &SqlitePool,
-    terminal_id: i64,
-    limit: i64,
-) -> Result<Vec<TerminalLog>> {
-    // Get most recent logs, then reverse to chronological order
-    let rows = sqlx::query_as::<_, TerminalLog>(
-        "SELECT * FROM terminal_logs WHERE terminal_id = ? ORDER BY id DESC LIMIT ?",
-    )
-    .bind(terminal_id)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().rev().collect())
-}
-
-/// The newest logs of a terminal (oldest first) up to about `max_bytes`: whole entries,
-/// plus the one that crosses the limit (callers crop it). By size, not count: a busy
-/// program (Claude Code, a dev server redrawing) writes many entries a minute, so a fixed
-/// number of them can be just the last minute of redraws.
-pub async fn get_recent_terminal_logs(
-    pool: &SqlitePool,
-    terminal_id: i64,
-    max_bytes: i64,
-) -> Result<Vec<TerminalLog>> {
-    let rows = sqlx::query_as::<_, TerminalLog>(
-        "SELECT id, terminal_id, log, created_at FROM (
-             SELECT *, SUM(length(CAST(log AS BLOB))) OVER (ORDER BY id DESC) AS newer_bytes,
-                    length(CAST(log AS BLOB)) AS bytes
-             FROM terminal_logs WHERE terminal_id = ?1
-         )
-         WHERE newer_bytes - bytes < ?2
-         ORDER BY id DESC",
-    )
-    .bind(terminal_id)
-    .bind(max_bytes)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().rev().collect())
-}
-
-// ─── Log Cleanup ────────────────────────────────────────────────────────────
-
-/// Delete each terminal's saved output beyond its newest `max_bytes` (the entry crossing
-/// the limit is kept, as in `get_recent_terminal_logs`). Returns how many entries were
-/// deleted.
-pub async fn trim_terminal_logs(pool: &SqlitePool, max_bytes: i64) -> Result<u64> {
-    let over: Vec<(i64,)> = sqlx::query_as(
-        "SELECT terminal_id FROM terminal_logs GROUP BY terminal_id
-         HAVING SUM(length(CAST(log AS BLOB))) > ?",
-    )
-    .bind(max_bytes)
-    .fetch_all(pool)
-    .await?;
-    let mut removed = 0;
-    for (terminal_id,) in over {
-        // Everything up to the newest entry that has `max_bytes` or more newer than it
-        // (ids grow with time).
-        removed += sqlx::query(
-            "DELETE FROM terminal_logs WHERE terminal_id = ?1 AND id <= (
-                 SELECT MAX(id) FROM (
-                     SELECT id, SUM(length(CAST(log AS BLOB))) OVER (ORDER BY id DESC)
-                                - length(CAST(log AS BLOB)) AS newer_bytes
-                     FROM terminal_logs WHERE terminal_id = ?1
-                 )
-                 WHERE newer_bytes >= ?2
-             )",
-        )
-        .bind(terminal_id)
-        .bind(max_bytes)
-        .execute(pool)
-        .await?
-        .rows_affected();
-    }
-    Ok(removed)
-}
-
-pub async fn delete_old_archives(pool: &SqlitePool, days: i64) -> Result<()> {
-    sqlx::query(
-        "DELETE FROM terminal_log_archives WHERE created_at < datetime('now', ? || ' days')",
-    )
-    .bind(-days)
-    .execute(pool)
-    .await?;
-
-    sqlx::query("VACUUM").execute(pool).await.ok();
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(pool).await.ok();
-    Ok(())
-}
-
 pub async fn delete_project_screens(pool: &SqlitePool, project_id: i64) -> Result<()> {
     sqlx::query("DELETE FROM terminal_screens WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)")
         .bind(project_id)
         .execute(pool)
         .await?;
     Ok(())
-}
-
-pub async fn delete_project_logs(pool: &SqlitePool, project_id: i64) -> Result<()> {
-    sqlx::query(
-        "DELETE FROM terminal_logs WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)",
-    )
-    .bind(project_id)
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        "DELETE FROM terminal_log_archives WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)",
-    )
-    .bind(project_id)
-    .execute(pool)
-    .await?;
-
-    sqlx::query("VACUUM").execute(pool).await.ok();
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(pool).await.ok();
-    Ok(())
-}
-
-pub async fn get_project_log_size_bytes(pool: &SqlitePool, project_id: i64) -> Result<i64> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COALESCE(SUM(LENGTH(log)), 0) FROM (
-            SELECT log FROM terminal_logs WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)
-            UNION ALL
-            SELECT log FROM terminal_log_archives WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)
-        )",
-    )
-    .bind(project_id)
-    .bind(project_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(row.0)
-}
-
-pub async fn get_projects_with_log_limit(pool: &SqlitePool) -> Result<Vec<Project>> {
-    let rows = sqlx::query_as::<_, Project>(
-        "SELECT * FROM projects WHERE max_log_size_mb IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(rows)
 }
 
 // ─── Shell Scripts ──────────────────────────────────────────────────────────
@@ -483,10 +354,8 @@ const PROJECT_COLUMNS: &[&str] = &[
     "slug",
     "terminal_layout",
     "font_size",
-    "number_of_logs_to_restore",
     "scrollback",
     "terminal_theme",
-    "max_log_size_mb",
 ];
 const TERMINAL_COLUMNS: &[&str] = &[
     "title",
@@ -812,56 +681,5 @@ mod tests {
         let p = get_project(&pool, project).await.unwrap();
         assert_eq!(p.font_size, Some(16));
         assert_eq!(p.terminal_theme.as_deref(), Some(r##"{"background":"#000"}"##));
-    }
-
-    #[tokio::test]
-    async fn trims_each_terminal_to_its_newest_logs() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        super::super::create_tables(&pool).await.unwrap();
-        let project = create_project(&pool, "p", "{}").await.unwrap();
-        let a = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        let b = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        // 2 bytes each, except "é5" (3 bytes: bytes, not characters).
-        for log in ["a0", "a1", "a2", "a3", "a4", "é5", "a6"] {
-            save_terminal_log(&pool, a, log).await.unwrap();
-        }
-        for i in 0..3 {
-            save_terminal_log(&pool, b, &format!("b{i}")).await.unwrap();
-        }
-        // a keeps a6, é5 and a4 (7 bytes), plus a3, the entry crossing the 8-byte limit.
-        assert_eq!(trim_terminal_logs(&pool, 8).await.unwrap(), 3);
-        let logs = |t| {
-            let pool = pool.clone();
-            async move { get_terminal_logs(&pool, t, 100).await.unwrap().into_iter().map(|l| l.log).collect::<Vec<_>>() }
-        };
-        assert_eq!(logs(a).await, ["a3", "a4", "é5", "a6"]);
-        assert_eq!(logs(b).await, ["b0", "b1", "b2"]);
-        // Kept entries are not trimmed again.
-        assert_eq!(trim_terminal_logs(&pool, 8).await.unwrap(), 0);
-    }
-
-    #[tokio::test]
-    async fn recent_logs_by_size() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        super::super::create_tables(&pool).await.unwrap();
-        let project = create_project(&pool, "p", "{}").await.unwrap();
-        let t = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        let other = create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        for log in ["0123456789", "abcde", "é€", "xyz"] {
-            save_terminal_log(&pool, t, log).await.unwrap();
-        }
-        save_terminal_log(&pool, other, "other").await.unwrap();
-        let recent = |max| {
-            let pool = pool.clone();
-            async move {
-                get_recent_terminal_logs(&pool, t, max).await.unwrap().into_iter().map(|l| l.log).collect::<Vec<_>>()
-            }
-        };
-        // Bytes, not characters: "é€" is 5 bytes. The entry crossing the limit is included.
-        assert_eq!(recent(3).await, ["xyz"]);
-        assert_eq!(recent(4).await, ["é€", "xyz"]);
-        assert_eq!(recent(8).await, ["é€", "xyz"]);
-        assert_eq!(recent(9).await, ["abcde", "é€", "xyz"]);
-        assert_eq!(recent(1_000).await, ["0123456789", "abcde", "é€", "xyz"]);
     }
 }

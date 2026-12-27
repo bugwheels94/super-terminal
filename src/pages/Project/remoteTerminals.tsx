@@ -48,13 +48,13 @@ export function useRemoteTerminals(remotes: ProjectRemote[]): RemoteTerminalsRes
   const results = useQueries({
     queries: remotes.map((remote, i) => ({
       // The generation is part of the key so a reconnect reloads the project: it
-      // rejoins the broadcast group and replays logs written while we were away.
+      // rejoins the broadcast group and restores the screens as they are now.
       queryKey: [...remoteTerminalsQueryKey(conns[i].id, remote.remoteProjectSlug), states[i][1]],
       queryFn: () => loadRemoteProject(conns[i].id, remote.remoteProjectSlug),
       enabled: states[i][0] === "open",
       placeholderData: (prev: RemoteProjectData | undefined) => prev,
       staleTime: Infinity,
-      // Terminals replay the logs they mount with: load a current snapshot on mount.
+      // Terminals show the screen they mount with: load a current snapshot on mount.
       refetchOnMount: "always" as const,
       refetchOnWindowFocus: false,
       retry: 2,

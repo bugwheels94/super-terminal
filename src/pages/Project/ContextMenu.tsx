@@ -298,7 +298,7 @@ function ManageProject({
 					onClick={async () => {
 						hideContextMenu();
 						const ok = await confirmDialog(
-							`Delete the project "${project.slug}"? Its terminals are closed and their logs deleted.`,
+							`Delete the project "${project.slug}"? Its terminals are closed and their screens deleted.`,
 							{ confirmLabel: 'Delete', danger: true },
 						);
 						if (!ok) return;

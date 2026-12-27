@@ -47,9 +47,15 @@ test('outputText removes the zsh end-of-output marker', () => {
 test('toViewRows', () => {
 	const marks = { total: 100, commands: [{ prompt: 2, output: 3 }, { prompt: 50, output: null }, { prompt: 90, output: 91 }] };
 	// Same buffer: unchanged.
-	assert.deepEqual(toViewRows(marks, 100), [{ prompt: 2, output: 3 }, { prompt: 50, output: undefined }, { prompt: 90, output: 91 }]);
+	assert.deepEqual(toViewRows(marks, 100), [
+		{ prompt: 2, output: 3, eolMark: false },
+		{ prompt: 50, output: undefined, eolMark: false },
+		{ prompt: 90, output: 91, eolMark: false },
+	]);
 	// The view kept 10 fewer old rows: same rows counted from the bottom; the first is gone.
 	assert.deepEqual(toViewRows(marks, 90).map((c) => c.prompt), [40, 80]);
 	// It kept more.
-	assert.deepEqual(toViewRows(marks, 105)[0], { prompt: 7, output: 8 });
+	assert.deepEqual(toViewRows(marks, 105)[0], { prompt: 7, output: 8, eolMark: false });
+	// zsh's marker is passed on.
+	assert.equal(toViewRows({ total: 5, commands: [{ prompt: 0, output: 1, eolMark: true }] }, 5)[0].eolMark, true);
 });

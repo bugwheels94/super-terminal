@@ -1,17 +1,17 @@
 //! Each terminal's screen, kept by a terminal emulator on the server (libghostty-vt, see
 //! `vt`), like VS Code's pty host keeps a headless xterm.js per terminal. The emulator
-//! sees every chunk of output in order, and resizes as size markers in it
-//! (`pty::output::SIZE_MARKER_PREFIX`), so it holds the screen as the terminal view shows
-//! it. Restores send its snapshot instead of replaying raw output: a replay is only right
-//! if it starts at the start, and programs that redraw in place make it slow.
+//! sees every chunk of output and every resize in order (see `pty::output`), so it holds
+//! the screen as the terminal view shows it. Restores send its snapshot.
 //!
 //! One thread per terminal owns its emulator (libghostty-vt objects stay on the thread
 //! that made it) and lives as long as the terminal, across restarts of its shell. It
-//! saves a snapshot to the database when output pauses, when the shell exits and when
-//! the server stops; a new server restores from it.
+//! saves its screen to the database when output pauses, when the shell exits and when
+//! the server stops; a new server restores from it. Saved with it: the screen as text
+//! (`vt::Screen::format`), which a new libghostty-vt version starts from when it can't
+//! read the old version's snapshot.
 //!
 //! Windows has no emulator yet (no MSVC build of libghostty-vt has been tried): there
-//! `Screens` does nothing and restores replay the logs.
+//! `Screens` does nothing and restored views start empty.
 
 #[cfg(not(windows))]
 mod vt;
@@ -21,6 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sqlx::SqlitePool;
+
+use crate::pty::output::TerminalOutput;
 
 /// A screen to restore a terminal view from.
 pub struct ScreenSnapshot {
@@ -49,14 +51,17 @@ pub use vt::CommandRows;
 #[derive(serde::Serialize)]
 pub struct CommandRows {}
 
+type Reply<T> = tokio::sync::oneshot::Sender<Option<T>>;
+
 enum Event {
     Output { seq: u64, data: String },
-    Snapshot(tokio::sync::oneshot::Sender<Option<ScreenSnapshot>>),
-    Size(tokio::sync::oneshot::Sender<Option<(u16, u16)>>),
-    Commands(tokio::sync::oneshot::Sender<Option<ScreenCommands>>),
+    Resize { cols: u16, rows: u16 },
+    Snapshot(Reply<ScreenSnapshot>),
+    Size(Reply<(u16, u16)>),
+    Commands(Reply<ScreenCommands>),
     /// Save the snapshot now (if it changed), then acknowledge.
     Save(Option<tokio::sync::oneshot::Sender<()>>),
-    /// Forget the screen's contents (the project's logs were deleted).
+    /// Forget the screen's contents (the project's saved screens were cleared).
     Clear,
     Stop,
 }
@@ -83,8 +88,8 @@ impl Screens {
         terminals.get(&terminal_id).is_some_and(|e| e.events.send(event).is_ok())
     }
 
-    /// Start keeping a terminal's screen, restored from its saved snapshot (or its saved
-    /// logs), unless it is kept already. Before its output is emitted.
+    /// Start keeping a terminal's screen, restored from what was saved, unless it is kept
+    /// already. Before its output is emitted.
     pub async fn ensure(&self, terminal_id: i64, project_id: i64) {
         #[cfg(not(windows))]
         {
@@ -106,31 +111,41 @@ impl Screens {
         self.send(terminal_id, Event::Output { seq, data: data.to_string() });
     }
 
-    /// The terminal's screen now, if it is kept.
-    pub async fn snapshot(&self, terminal_id: i64) -> Option<ScreenSnapshot> {
+    /// The terminal's PTY is now `cols`×`rows`. Called in order with its output (see
+    /// `TerminalOutput::in_order`).
+    pub fn resize(&self, terminal_id: i64, cols: u16, rows: u16) {
+        self.send(terminal_id, Event::Resize { cols, rows });
+    }
+
+    /// Queue a question for the terminal's screen; None if it isn't kept.
+    fn ask<T>(
+        &self,
+        terminal_id: i64,
+        event: impl FnOnce(Reply<T>) -> Event,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<T>>> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        if !self.send(terminal_id, Event::Snapshot(reply)) {
-            return None;
-        }
-        answer.await.ok().flatten()
+        self.send(terminal_id, event(reply)).then_some(answer)
+    }
+
+    async fn answer<T>(answer: Option<tokio::sync::oneshot::Receiver<Option<T>>>) -> Option<T> {
+        answer?.await.ok().flatten()
+    }
+
+    /// The terminal's screen now, if it is kept. Its `seq` is that of the newest chunk in
+    /// it, and every chunk up to that one has been broadcast: the request is queued under
+    /// the lock that numbers, feeds and broadcasts output (`output`, the terminal's).
+    pub async fn snapshot(&self, terminal_id: i64, output: &TerminalOutput) -> Option<ScreenSnapshot> {
+        Self::answer(output.in_order(|| self.ask(terminal_id, Event::Snapshot))).await
     }
 
     /// The screen's size (cols, rows), if it is kept: the size a new shell starts at.
     pub async fn size(&self, terminal_id: i64) -> Option<(u16, u16)> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        if !self.send(terminal_id, Event::Size(reply)) {
-            return None;
-        }
-        answer.await.ok().flatten()
+        Self::answer(self.ask(terminal_id, Event::Size)).await
     }
 
     /// The commands marked on the screen, if it is kept.
     pub async fn commands(&self, terminal_id: i64) -> Option<ScreenCommands> {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        if !self.send(terminal_id, Event::Commands(reply)) {
-            return None;
-        }
-        answer.await.ok().flatten()
+        Self::answer(self.ask(terminal_id, Event::Commands)).await
     }
 
     /// The terminal's shell exited: save its screen.
@@ -156,7 +171,7 @@ impl Screens {
         });
     }
 
-    /// The project's logs were deleted: its screens start empty.
+    /// The project's saved screens were cleared: its screens start empty.
     pub fn clear_project(&self, project_id: i64) {
         for entry in self.terminals.lock().unwrap().values().filter(|e| e.project_id == project_id) {
             let _ = entry.events.send(Event::Clear);
@@ -184,7 +199,6 @@ mod worker {
     use super::vt::{Screen, VERSION};
     use super::{Event, ScreenCommands, ScreenSnapshot};
     use crate::db::queries;
-    use crate::pty::output::split_at_sizes;
     use sqlx::SqlitePool;
     use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
     use std::time::{Duration, Instant};
@@ -201,9 +215,9 @@ mod worker {
 
     pub(super) enum Seed {
         Snapshot { size: (u16, u16), data: Vec<u8> },
-        /// Saved output, for terminals with no snapshot (or one from another library
-        /// version): replayed once, at the sizes its markers record.
-        Logs(String),
+        /// The screen as text, saved by another libghostty-vt version.
+        Text { size: (u16, u16), vt: String },
+        Empty,
     }
 
     pub(super) struct Loaded {
@@ -218,21 +232,21 @@ mod worker {
             .and_then(|p| p.scrollback)
             .filter(|&n| n > 0)
             .unwrap_or(10_000) as usize;
-        match queries::get_terminal_screen(pool, terminal_id).await {
-            Ok(Some((cols, rows, version, data))) if version == VERSION => {
-                return Loaded { seed: Seed::Snapshot { size: (cols, rows), data }, scrollback };
+        let seed = match queries::get_terminal_screen(pool, terminal_id).await {
+            Ok(Some(saved)) if saved.lib_version == VERSION => {
+                Seed::Snapshot { size: (saved.cols, saved.rows), data: saved.snapshot }
             }
-            Ok(_) => {}
-            Err(e) => warn!(terminal = terminal_id, error = %e, "Could not load the saved screen"),
-        }
-        let logs = queries::get_recent_terminal_logs(pool, terminal_id, crate::ws::routes::terminal::MAX_RESTORED_LOG_BYTES as i64)
-            .await
-            .unwrap_or_default();
-        let logs = crate::ws::routes::terminal::crop_logs(
-            logs.into_iter().map(|l| l.log).collect(),
-            crate::ws::routes::terminal::MAX_RESTORED_LOG_BYTES,
-        );
-        Loaded { seed: Seed::Logs(logs.concat()), scrollback }
+            Ok(Some(saved)) => match saved.vt {
+                Some(vt) => Seed::Text { size: (saved.cols, saved.rows), vt },
+                None => Seed::Empty,
+            },
+            Ok(None) => Seed::Empty,
+            Err(e) => {
+                warn!(terminal = terminal_id, error = %e, "Could not load the saved screen");
+                Seed::Empty
+            }
+        };
+        Loaded { seed, scrollback }
     }
 
     pub(super) fn start(pool: SqlitePool, terminal_id: i64, loaded: Loaded) -> Sender<Event> {
@@ -245,17 +259,6 @@ mod worker {
             warn!(terminal = terminal_id, error = %e, "Could not start the screen thread");
         }
         events
-    }
-
-    fn feed(screen: &mut Screen, output: &str) {
-        for (size, text) in split_at_sizes(output) {
-            if let Some((cols, rows)) = size {
-                if let Err(e) = screen.resize(cols, rows) {
-                    warn!(error = %e, "Could not resize the screen");
-                }
-            }
-            screen.write(text.as_bytes());
-        }
     }
 
     struct Worker {
@@ -279,10 +282,11 @@ mod worker {
                     .inspect_err(|e| warn!(terminal = terminal_id, error = %e, "Could not restore the saved screen"))
                     .ok()
                     .or_else(|| Screen::new(size.0, size.1, scrollback).ok()),
-                Seed::Logs(logs) => Screen::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1, scrollback).ok().map(|mut screen| {
-                    feed(&mut screen, &logs);
+                Seed::Text { size, vt } => Screen::new(size.0, size.1, scrollback).ok().map(|mut screen| {
+                    screen.write(vt.as_bytes());
                     screen
                 }),
+                Seed::Empty => Screen::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1, scrollback).ok(),
             };
             if screen.is_none() {
                 warn!(terminal = terminal_id, "Could not create a screen emulator");
@@ -295,12 +299,22 @@ mod worker {
                 match events.recv_timeout(IDLE) {
                     Ok(Event::Output { seq, data }) => {
                         if let Some(screen) = &mut self.screen {
-                            feed(screen, &data);
+                            screen.write(data.as_bytes());
                         }
                         self.seq = seq;
                         self.dirty = true;
                         if self.saved_at.elapsed() >= MAX_SAVE_INTERVAL {
                             self.save();
+                        }
+                    }
+                    Ok(Event::Resize { cols, rows }) => {
+                        if let Some(screen) = &mut self.screen {
+                            if screen.size() != (cols, rows) {
+                                if let Err(e) = screen.resize(cols, rows) {
+                                    warn!(terminal = self.terminal_id, error = %e, "Could not resize the screen");
+                                }
+                                self.dirty = true;
+                            }
                         }
                     }
                     Ok(Event::Snapshot(reply)) => {
@@ -358,12 +372,19 @@ mod worker {
             self.dirty = false;
             self.saved_at = Instant::now();
             let Some(snapshot) = self.snapshot() else { return };
+            let vt = self.screen.as_ref().and_then(|screen| {
+                screen.format(true).inspect_err(|e| warn!(terminal = self.terminal_id, error = %e, "Could not format the screen")).ok()
+            });
             let saved = self.runtime.block_on(queries::save_terminal_screen(
                 &self.pool,
                 self.terminal_id,
-                (snapshot.cols, snapshot.rows),
-                snapshot.lib_version,
-                &snapshot.data,
+                &queries::SavedScreen {
+                    cols: snapshot.cols,
+                    rows: snapshot.rows,
+                    lib_version: snapshot.lib_version.to_string(),
+                    snapshot: snapshot.data,
+                    vt,
+                },
             ));
             if let Err(e) = saved {
                 warn!(terminal = self.terminal_id, error = %e, "Could not save the screen");
@@ -376,26 +397,31 @@ mod worker {
 mod tests {
     use super::*;
     use crate::db::queries;
-    use crate::pty::output::size_marker;
     use serde_json::json;
+
+    /// Output numbering of a terminal with no PTY.
+    fn quiet() -> TerminalOutput {
+        TerminalOutput::default()
+    }
 
     fn text(snapshot: &ScreenSnapshot) -> String {
         vt::Screen::decode(&snapshot.data, 1000).unwrap().format(false).unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn screens_seed_follow_output_save_and_restore() {
+    async fn screens_follow_output_save_and_restore() {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::create_tables(&pool).await.unwrap();
         let project = queries::create_project(&pool, "p", "{}").await.unwrap();
         let t = queries::create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
-        // Output saved before there were screens: replayed once, at its recorded sizes.
-        queries::save_terminal_log(&pool, t, &format!("{}hello\r\n", size_marker(40, 10))).await.unwrap();
+        let out = quiet();
 
         let screens = Screens::new(pool.clone());
         screens.ensure(t, project).await;
+        screens.resize(t, 40, 10);
+        screens.output(t, 6, "hello\r\n");
         screens.output(t, 7, "world\r\n");
-        let snapshot = screens.snapshot(t).await.unwrap();
+        let snapshot = screens.snapshot(t, &out).await.unwrap();
         assert_eq!((snapshot.cols, snapshot.rows, snapshot.seq), (40, 10, 7));
         assert_eq!(snapshot.lib_version, vt::VERSION);
         let shown = text(&snapshot);
@@ -403,21 +429,44 @@ mod tests {
 
         // Saved when the server stops; a new server restores it.
         screens.save_all(Duration::from_secs(5)).await;
-        let (cols, rows, version, _) = queries::get_terminal_screen(&pool, t).await.unwrap().unwrap();
-        assert_eq!((cols, rows, version.as_str()), (40, 10, vt::VERSION));
+        let saved = queries::get_terminal_screen(&pool, t).await.unwrap().unwrap();
+        assert_eq!((saved.cols, saved.rows, saved.lib_version.as_str()), (40, 10, vt::VERSION));
         let restarted = Screens::new(pool.clone());
         restarted.ensure(t, project).await;
-        let restored = restarted.snapshot(t).await.unwrap();
+        let restored = restarted.snapshot(t, &out).await.unwrap();
         assert_eq!((restored.cols, restored.rows), (40, 10));
         assert_eq!(text(&restored), shown);
 
-        // Deleting the project's logs empties its screens.
+        // Clearing the project's saved screens empties them.
         restarted.clear_project(project);
-        let cleared = restarted.snapshot(t).await.unwrap();
+        let cleared = restarted.snapshot(t, &out).await.unwrap();
         assert!(!text(&cleared).contains("hello"));
         assert!(queries::get_terminal_screen(&pool, t).await.unwrap().is_none());
 
         // Unknown terminals have no screen.
-        assert!(restarted.snapshot(t + 100).await.is_none());
+        assert!(restarted.snapshot(t + 100, &out).await.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_library_version_starts_from_the_saved_text() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::create_tables(&pool).await.unwrap();
+        let project = queries::create_project(&pool, "p", "{}").await.unwrap();
+        let t = queries::create_terminal_from_data(&pool, project, &json!({})).await.unwrap().id;
+        let out = quiet();
+        let screens = Screens::new(pool.clone());
+        screens.ensure(t, project).await;
+        screens.resize(t, 40, 10);
+        screens.output(t, 1, "\x1b[1mbold\x1b[0m and plain\r\n");
+        screens.save_all(Duration::from_secs(5)).await;
+        let shown = text(&screens.snapshot(t, &out).await.unwrap());
+
+        // As if an older library version had saved it: its snapshot can't be read.
+        sqlx::query("UPDATE terminal_screens SET lib_version = '0.0.1', snapshot = x'00'").execute(&pool).await.unwrap();
+        let upgraded = Screens::new(pool.clone());
+        upgraded.ensure(t, project).await;
+        let restored = upgraded.snapshot(t, &out).await.unwrap();
+        assert_eq!((restored.cols, restored.rows), (40, 10));
+        assert_eq!(text(&restored), shown);
     }
 }

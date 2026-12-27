@@ -2,7 +2,7 @@ import { PatchProjectRequest, PostProjectRequest, Project } from '../../services
 import { useMemo, useState } from 'react';
 import { ApiError } from '../../utils/error';
 import { Drawer } from '../components/Drawer';
-import { useDeleteProjectLogs } from '../../services/group';
+import { useClearProjectScreens } from '../../services/group';
 import { confirmDialog } from '../../utils/dialog';
 
 const defaultTheme = {
@@ -94,16 +94,6 @@ const styles = {
 	} as React.CSSProperties,
 };
 
-const logSizeOptions = [
-	{ label: 'No limit', value: '' },
-	{ label: '10 MB', value: 10 },
-	{ label: '50 MB', value: 50 },
-	{ label: '100 MB', value: 100 },
-	{ label: '250 MB', value: 250 },
-	{ label: '500 MB', value: 500 },
-	{ label: '1000 MB', value: 1000 },
-];
-
 const ProjectForm = ({
 	project,
 	onOpenChange,
@@ -117,7 +107,7 @@ const ProjectForm = ({
 	onOpenChange: (_: boolean) => void;
 	error: ApiError | null;
 }) => {
-	const { mutate: deleteLogs, isPending: isDeletingLogs } = useDeleteProjectLogs(project?.id || 0);
+	const { mutate: clearScreens, isPending: isClearingScreens } = useClearProjectScreens(project?.id || 0);
 	const initialValues = useMemo(() => {
 		if (project) {
 			return { ...project, terminalTheme: JSON.stringify(project?.terminalTheme, null, 2) };
@@ -174,27 +164,19 @@ const ProjectForm = ({
 							})}
 						</select>
 					</div>
-					<div style={styles.row}>
-						<label style={styles.label}>Max Log Size</label>
-						<select style={styles.input} value={(values as any).maxLogSizeMb ?? ''} onChange={(e) => set('maxLogSizeMb', e.target.value === '' ? null : Number(e.target.value))}>
-							{logSizeOptions.map((opt) => (
-								<option key={String(opt.value)} value={opt.value}>{opt.label}</option>
-							))}
-						</select>
-					</div>
 					{project && (
 						<div style={styles.row}>
-							<label style={styles.label}>Delete All Logs</label>
+							<label style={styles.label}>Saved Screens</label>
 							<button
 								type="button"
 								style={styles.dangerButton}
-								disabled={isDeletingLogs}
+								disabled={isClearingScreens}
 								onClick={async () => {
-									if (await confirmDialog('Delete all logs for this project?', { confirmLabel: 'Delete logs', danger: true }))
-										deleteLogs(undefined as any);
+									if (await confirmDialog("Clear what this project's terminals show, and their saved screens?", { confirmLabel: 'Clear screens', danger: true }))
+										clearScreens(undefined as any);
 								}}
 							>
-								{isDeletingLogs ? 'Deleting...' : 'Delete Logs'}
+								{isClearingScreens ? 'Clearing...' : 'Clear Screens'}
 							</button>
 						</div>
 					)}

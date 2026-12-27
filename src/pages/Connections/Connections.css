@@ -154,11 +154,11 @@
 	font-size: 12px;
 	color: #555;
 }
-.login-terminal-xterm {
+.login-terminal-view {
 	flex: 1;
 	min-height: 0;
 	overflow: hidden;
-	/* Same as the xterm theme background, so unused space doesn't show as a band. */
+	/* Same as the terminal theme background, so unused space doesn't show as a band. */
 	background: #31363b;
 	padding: 4px;
 }

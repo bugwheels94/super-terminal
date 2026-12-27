@@ -261,7 +261,7 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
     },
   });
 
-  // Terminal views replay the logs they mount with, so they must mount from a snapshot
+  // Terminal views show the screen they mount with, so they must mount from a snapshot
   // taken now, not one cached by an earlier visit (or before a reconnect).
   const { data: terminals, isFetchedAfterMount: terminalsFresh } = useGetTerminals(project.id, {
     refetchOnMount: "always",
@@ -362,7 +362,7 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
       }
       data.terminals.forEach((terminal) => {
         list.push({
-          // Generation in the key: after a reconnect the terminal remounts and replays logs.
+          // Generation in the key: after a reconnect the terminal remounts and restores its screen.
           key: `${conn.id}:${terminal.id}:${data.generation}`,
           minimized: !!terminal.minimized,
           title: terminal.title || "Terminal",

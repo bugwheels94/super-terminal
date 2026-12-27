@@ -16,7 +16,6 @@ export type Project = {
   fontSize?: number;
   terminalLayout: "automatic" | "manual";
   scrollback?: number;
-  maxLogSizeMb?: number | null;
 };
 
 export type PostProjectRequest = Omit<Project, "id">;

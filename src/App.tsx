@@ -27,7 +27,7 @@ function App() {
 		};
 	}, []);
 	// After the local server connection comes back, remount the project so it rejoins its
-	// broadcast group, reloads terminals (respawned if the server restarted) and replays logs.
+	// broadcast group, reloads terminals (respawned if the server restarted) and restores their screens.
 	useEffect(() => {
 		let firstOpen = true;
 		const onOpen = () => {

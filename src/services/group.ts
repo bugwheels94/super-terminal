@@ -1,9 +1,10 @@
 import { fetchSocket } from '../utils/fetch';
 import { useMutationPlus } from '../utils/reactQueryPlus/mutation';
 
-export const useDeleteProjectLogs = (projectId: number) => {
-	return useMutationPlus<unknown>(`/project-logs/${projectId}`, () =>
-		fetchSocket(`delete:project-logs`, {
+/** Forget what the project's terminals show, their saved screens included. */
+export const useClearProjectScreens = (projectId: number) => {
+	return useMutationPlus<unknown>(`/project-screens/${projectId}`, () =>
+		fetchSocket(`delete:project-screens`, {
 			data: { projectId },
 			namespace: 'project',
 			forget: true,

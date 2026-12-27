@@ -22,7 +22,7 @@ pub async fn init() -> Result<SqlitePool> {
         .connect_with(options)
         .await?;
 
-    // Owner-only: it holds terminal logs, history and connection details.
+    // Owner-only: it holds terminal screens, history and connection details.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -45,10 +45,10 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
             slug TEXT NOT NULL UNIQUE,
             terminal_layout TEXT NOT NULL DEFAULT 'automatic',
             font_size INTEGER DEFAULT 14,
+            -- Unused; older releases read it.
             number_of_logs_to_restore INTEGER DEFAULT 100,
             scrollback INTEGER DEFAULT 10000,
-            terminal_theme TEXT,
-            max_log_size_mb INTEGER
+            terminal_theme TEXT
         )",
     )
     .execute(pool)
@@ -72,30 +72,6 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
             startup_environment_variables TEXT,
             cwd TEXT,
             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
-        )",
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS terminal_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            terminal_id INTEGER NOT NULL,
-            log TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            FOREIGN KEY (terminal_id) REFERENCES terminals(id) ON DELETE CASCADE
-        )",
-    )
-    .execute(pool)
-    .await?;
-
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS terminal_log_archives (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            terminal_id INTEGER NOT NULL,
-            log TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            FOREIGN KEY (terminal_id) REFERENCES terminals(id) ON DELETE CASCADE
         )",
     )
     .execute(pool)
@@ -152,19 +128,10 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_terminals_project_id ON terminals(project_id)")
         .execute(pool)
         .await?;
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_terminal_logs_terminal_id ON terminal_logs(terminal_id)",
-    )
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_terminal_logs_created_at ON terminal_logs(created_at)",
-    )
-    .execute(pool)
-    .await?;
 
     // Each terminal's screen as its emulator last saved it (see `screen`): a
-    // libghostty-vt snapshot, restorable on the same library version.
+    // libghostty-vt snapshot, restorable on the same library version, and the screen as
+    // text (`vt`), which other versions start from.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS terminal_screens (
             terminal_id INTEGER PRIMARY KEY,
@@ -172,6 +139,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
             rows INTEGER NOT NULL,
             lib_version TEXT NOT NULL,
             snapshot BLOB NOT NULL,
+            vt TEXT,
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             FOREIGN KEY (terminal_id) REFERENCES terminals(id) ON DELETE CASCADE
         )",
@@ -216,9 +184,7 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
     .await?;
 
     // Migrations for existing databases
-    let _ = sqlx::query("ALTER TABLE projects ADD COLUMN max_log_size_mb INTEGER")
-        .execute(pool)
-        .await;
+    let _ = sqlx::query("ALTER TABLE terminal_screens ADD COLUMN vt TEXT").execute(pool).await;
     // Last known terminals of a remote project (JSON `[{id, title}]`), so the grid has
     // the right tiles before the remote is reachable.
     let _ = sqlx::query("ALTER TABLE project_remotes ADD COLUMN terminals_cache TEXT")
@@ -235,6 +201,14 @@ pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
             .execute(pool)
             .await?;
         sqlx::query("PRAGMA user_version = 1").execute(pool).await?;
+    }
+    if version < 2 {
+        // Terminals restore from their saved screens; raw output isn't kept any more.
+        sqlx::query("DROP TABLE IF EXISTS terminal_logs").execute(pool).await?;
+        sqlx::query("DROP TABLE IF EXISTS terminal_log_archives").execute(pool).await?;
+        // Give the space back (once; it can take a while on a large database).
+        sqlx::query("VACUUM").execute(pool).await.ok();
+        sqlx::query("PRAGMA user_version = 2").execute(pool).await?;
     }
 
     Ok(())

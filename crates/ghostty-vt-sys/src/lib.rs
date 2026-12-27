@@ -82,12 +82,15 @@ pub type GhosttyRow = u64;
 pub type GhosttyCell = u64;
 
 // GhosttyRowData
+pub const GHOSTTY_ROW_DATA_WRAP_CONTINUATION: c_int = 2; // bool*
 pub const GHOSTTY_ROW_DATA_SEMANTIC_PROMPT: c_int = 6; // GhosttyRowSemanticPrompt*
 // GhosttyRowSemanticPrompt
+pub const GHOSTTY_ROW_SEMANTIC_NONE: c_int = 0;
 pub const GHOSTTY_ROW_SEMANTIC_PROMPT: c_int = 1;
 pub const GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION: c_int = 2;
 
 // GhosttyCellData
+pub const GHOSTTY_CELL_DATA_CODEPOINT: c_int = 1; // uint32_t*
 pub const GHOSTTY_CELL_DATA_SEMANTIC_CONTENT: c_int = 9; // GhosttyCellSemanticContent*
 // GhosttyCellSemanticContent
 pub const GHOSTTY_CELL_SEMANTIC_OUTPUT: c_int = 0;

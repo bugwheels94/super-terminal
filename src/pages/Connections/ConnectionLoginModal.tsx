@@ -59,43 +59,43 @@ export default function ConnectionLoginModal() {
             Status: <strong>{status?.state ?? "idle"}</strong>
             {status?.message ? ` — ${status.message}` : ""}
           </div>
-          <LoginXterm key={openId} id={openId} />
+          <LoginTerminal key={openId} id={openId} />
         </div>
       )}
     </Drawer>
   );
 }
 
-function LoginXterm({ id }: { id: number }) {
+function LoginTerminal({ id }: { id: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
-    const { xterm, addons } = createTerminal(ref.current, { fontSize: 13, scrollback: 2000 });
+    const { term, addons } = createTerminal(ref.current, { fontSize: 13, scrollback: 2000 });
     let disposed = false;
     // Buffer live output until the backlog has been written, so order is preserved.
     let pending: string[] | null = [];
 
     const listener = ({ detail: message }: CustomEvent<ServerMessage>) => {
       if (message.name !== "ssh-login-data" || Number(message.data?.id) !== id) return;
-      if (message.data.reset) xterm.reset();
+      if (message.data.reset) term.reset();
       if (pending) pending.push(message.data.data);
-      else xterm.write(message.data.data);
+      else term.write(message.data.data);
     };
     pool.local.addEventListener("message", listener);
 
     getConnectionLogin(id)
       .then((backlog) => {
         if (disposed) return;
-        xterm.write(backlog || "");
-        pending?.forEach((chunk) => xterm.write(chunk));
+        term.write(backlog || "");
+        pending?.forEach((chunk) => term.write(chunk));
         pending = null;
       })
       .catch(() => {
         pending = null;
       });
 
-    const input = xterm.onData((data) => sendConnectionLoginInput(id, data));
-    const resize = xterm.onResize(debounce(({ cols, rows }) => resizeConnectionLogin(id, cols, rows), 200));
+    const input = term.onData((data) => sendConnectionLoginInput(id, data));
+    const resize = term.onResize(debounce(({ cols, rows }) => resizeConnectionLogin(id, cols, rows), 200));
     // Fit once the dialog has been laid out, and again whenever it changes size.
     const fit = () => {
       try {
@@ -106,11 +106,11 @@ function LoginXterm({ id }: { id: number }) {
     };
     const frame = requestAnimationFrame(() => {
       fit();
-      resizeConnectionLogin(id, xterm.cols, xterm.rows);
+      resizeConnectionLogin(id, term.cols, term.rows);
     });
     const observer = new ResizeObserver(() => fit());
     observer.observe(ref.current);
-    xterm.focus();
+    term.focus();
 
     return () => {
       disposed = true;
@@ -119,8 +119,8 @@ function LoginXterm({ id }: { id: number }) {
       pool.local.removeEventListener("message", listener);
       input.dispose();
       resize.dispose();
-      xterm.dispose();
+      term.dispose();
     };
   }, [id]);
-  return <div ref={ref} className="login-terminal-xterm" />;
+  return <div ref={ref} className="login-terminal-view" />;
 }
