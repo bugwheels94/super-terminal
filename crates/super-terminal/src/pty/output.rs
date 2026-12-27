@@ -13,6 +13,42 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
+/// Start of a size marker: `ESC ] 7807 ; COLS ; ROWS BEL`, a private OSC that terminals
+/// ignore. Written into a terminal's output whenever its PTY size changes, so a replay
+/// of the output can resize at the same points: programs that redraw in place (Claude
+/// Code) move the cursor by amounts that are only right at the width they drew for. The
+/// terminal view (sizeMarkers.ts) and the screen emulator (`screen`) read them.
+pub const SIZE_MARKER_PREFIX: &str = "\x1b]7807;";
+
+pub fn size_marker(cols: u16, rows: u16) -> String {
+    format!("{SIZE_MARKER_PREFIX}{cols};{rows}\x07")
+}
+
+/// Split output at its size markers (dropped): each piece with the size set just
+/// before it, if any.
+pub fn split_at_sizes(output: &str) -> Vec<(Option<(u16, u16)>, &str)> {
+    let mut pieces = Vec::new();
+    let mut size = None;
+    let mut rest = output;
+    while let Some(at) = rest.find(SIZE_MARKER_PREFIX) {
+        let after = &rest[at + SIZE_MARKER_PREFIX.len()..];
+        let Some(end) = after.find('\x07') else { break };
+        let parsed = after[..end]
+            .split_once(';')
+            .and_then(|(c, r)| Some((c.parse::<u16>().ok()?, r.parse::<u16>().ok()?)))
+            .filter(|&(c, r)| c > 0 && r > 0);
+        if at > 0 || size.is_some() {
+            pieces.push((size, &rest[..at]));
+        }
+        size = parsed;
+        rest = &after[end + 1..];
+    }
+    if !rest.is_empty() || size.is_some() {
+        pieces.push((size, rest));
+    }
+    pieces
+}
+
 #[derive(Default)]
 pub struct OutputLog {
     last: AtomicU64,
@@ -151,6 +187,14 @@ mod tests {
         assert_eq!(*sent.lock().unwrap(), vec![1, 2, 3]);
         // Saving again is a no-op for what's saved.
         out.save_upto(2, |_| async { panic!("nothing to save") }).await.unwrap();
+    }
+
+    #[test]
+    fn splits_at_size_markers() {
+        let text = format!("a{}bc{}", size_marker(80, 24), size_marker(120, 30));
+        assert_eq!(split_at_sizes(&text), vec![(None, "a"), (Some((80, 24)), "bc"), (Some((120, 30)), "")]);
+        assert_eq!(split_at_sizes("plain"), vec![(None, "plain")]);
+        assert_eq!(split_at_sizes(""), vec![]);
     }
 
     #[test]

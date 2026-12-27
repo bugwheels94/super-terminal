@@ -120,6 +120,8 @@ pub async fn handle(
         "delete:project" => {
             let id = req_id(data)?;
             kill_project_ptys(id, &state.pty_map);
+            state.screens.remove_project(id);
+            queries::delete_project_screens(&state.pool, id).await?;
             queries::delete_project(&state.pool, id).await?;
 
             let broadcast = WsBroadcast::new("response|delete:project", json!(id));
@@ -172,6 +174,11 @@ pub async fn handle(
             let project_id = req_i64(data, "projectId")?;
             if let Err(e) = queries::delete_project_logs(&state.pool, project_id).await {
                 error!("Failed to delete project logs: {}", e);
+            }
+            // The screens show the same output.
+            state.screens.clear_project(project_id);
+            if let Err(e) = queries::delete_project_screens(&state.pool, project_id).await {
+                error!("Failed to delete project screens: {}", e);
             }
         }
 

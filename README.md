@@ -148,6 +148,8 @@ npm run tauri build                  # Build desktop app
 cargo build --release -p super-terminal  # Build headless server
 ```
 
+**Zig 0.17** is needed to build on macOS and Linux (`brew install zig`, or [ziglang.org](https://ziglang.org/download/)). The server keeps each terminal's screen in [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal emulator as a C library. `crates/ghostty-vt-sys` downloads a pinned, checksummed release and builds it with Zig on the first build. Terminals are restored from its snapshots, so a restart brings back exactly the screen you left, including programs like Claude Code that redraw in place. Windows builds don't use it yet and replay saved output instead.
+
 **macOS signing.** Ad-hoc signed builds lose macOS permissions (Accessibility, Input Monitoring) on every update, and so do programs started from their terminals. Releases are signed with a fixed self-signed certificate when the `MACOS_CERTIFICATE` (base64 `.p12`) and `MACOS_CERTIFICATE_PASSWORD` secrets are set. To sign a local build with it: `APPLE_SIGNING_IDENTITY="<certificate name>" npm run tauri build`.
 
 ## License

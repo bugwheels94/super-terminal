@@ -55,3 +55,8 @@ base64 = "0.22"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Terminal emulator for restoring screens (see `screen`). Not on Windows yet: no MSVC
+# build of libghostty-vt has been tried; Windows restores by replaying logs.
+[target.'cfg(not(windows))'.dependencies]
+ghostty-vt-sys = { path = "../ghostty-vt-sys" }

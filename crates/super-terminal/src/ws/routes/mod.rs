@@ -23,4 +23,5 @@ pub struct AppState {
     pub remotes: Arc<RemoteManager>,
     pub output: Arc<OutputLog>,
     pub bus: Arc<Bus>,
+    pub screens: Arc<crate::screen::Screens>,
 }

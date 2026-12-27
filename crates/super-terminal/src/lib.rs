@@ -7,6 +7,7 @@ pub mod db;
 pub mod history;
 pub mod pty;
 pub mod remote;
+pub mod screen;
 pub(crate) mod utf8;
 pub mod server;
 pub mod uploads;

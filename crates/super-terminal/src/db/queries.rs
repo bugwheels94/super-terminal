@@ -146,6 +146,49 @@ pub async fn delete_terminal(pool: &SqlitePool, id: i64) -> Result<()> {
         .bind(id)
         .execute(pool)
         .await?;
+    delete_terminal_screen(pool, id).await
+}
+
+// ─── Terminal Screens ───────────────────────────────────────────────────────
+
+/// A terminal's saved screen: (cols, rows, libghostty-vt version, snapshot).
+pub async fn get_terminal_screen(pool: &SqlitePool, terminal_id: i64) -> Result<Option<(u16, u16, String, Vec<u8>)>> {
+    let row: Option<(i64, i64, String, Vec<u8>)> =
+        sqlx::query_as("SELECT cols, rows, lib_version, snapshot FROM terminal_screens WHERE terminal_id = ?")
+            .bind(terminal_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(cols, rows, version, snapshot)| (cols.clamp(1, u16::MAX as i64) as u16, rows.clamp(1, u16::MAX as i64) as u16, version, snapshot)))
+}
+
+pub async fn save_terminal_screen(
+    pool: &SqlitePool,
+    terminal_id: i64,
+    (cols, rows): (u16, u16),
+    lib_version: &str,
+    snapshot: &[u8],
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO terminal_screens (terminal_id, cols, rows, lib_version, snapshot, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(terminal_id) DO UPDATE SET cols = excluded.cols, rows = excluded.rows,
+             lib_version = excluded.lib_version, snapshot = excluded.snapshot, updated_at = excluded.updated_at",
+    )
+    .bind(terminal_id)
+    .bind(cols as i64)
+    .bind(rows as i64)
+    .bind(lib_version)
+    .bind(snapshot)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_terminal_screen(pool: &SqlitePool, terminal_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM terminal_screens WHERE terminal_id = ?")
+        .bind(terminal_id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -247,6 +290,14 @@ pub async fn delete_old_archives(pool: &SqlitePool, days: i64) -> Result<()> {
 
     sqlx::query("VACUUM").execute(pool).await.ok();
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(pool).await.ok();
+    Ok(())
+}
+
+pub async fn delete_project_screens(pool: &SqlitePool, project_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM terminal_screens WHERE terminal_id IN (SELECT id FROM terminals WHERE project_id = ?)")
+        .bind(project_id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 

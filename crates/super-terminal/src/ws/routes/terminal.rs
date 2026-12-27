@@ -6,6 +6,7 @@ use std::io::Read;
 use tokio::time::Duration;
 
 use crate::db::queries;
+use crate::pty::output::{size_marker, SIZE_MARKER_PREFIX};
 use crate::pty::process::{kill_pty, resize_pty, spawn_pty, take_pty_reader, write_to_pty};
 use crate::ws::protocol::{WsBroadcast, WsResponse};
 
@@ -27,7 +28,7 @@ pub async fn handle(
             let terminal =
                 queries::create_terminal_from_data(&state.pool, project_id, &terminal_data).await?;
 
-            spawn_and_stream(state, &terminal, project_id, None)?;
+            spawn_and_stream(state, &terminal, project_id, None).await?;
 
             let broadcast = WsBroadcast::new(
                 "response|post:terminal",
@@ -59,7 +60,7 @@ pub async fn handle(
             let terminal =
                 queries::create_terminal_from_data(&state.pool, project_id, &clone_data).await?;
 
-            spawn_and_stream(state, &terminal, project_id, None)?;
+            spawn_and_stream(state, &terminal, project_id, None).await?;
 
             let broadcast = WsBroadcast::new(
                 "response|post:terminal",
@@ -85,7 +86,7 @@ pub async fn handle(
                 kill_pty(id, &state.pty_map);
                 let terminal = queries::get_terminal(&state.pool, id).await?;
                 let meta_info = meta.map(req_size).transpose()?;
-                spawn_and_stream(state, &terminal, project_id, meta_info)?;
+                spawn_and_stream(state, &terminal, project_id, meta_info).await?;
                 return Ok(());
             }
 
@@ -146,6 +147,7 @@ pub async fn handle(
             let project_id = req_i64(data, "projectId")?;
 
             kill_pty(id, &state.pty_map);
+            state.screens.remove(id);
             queries::delete_terminal(&state.pool, id).await?;
             state.output.forget(id);
 
@@ -170,6 +172,26 @@ pub async fn handle(
             state.broadcaster.join_group(client_id, &project_id.to_string());
             let mut result = Vec::new();
             for terminal in &terminals {
+                // The screen its emulator keeps (see `screen`): exact, whatever the output.
+                state.screens.ensure(terminal.id, project_id).await;
+                if let Some(screen) = state.screens.snapshot(terminal.id).await {
+                    use base64::Engine;
+                    result.push(TerminalSnapshot {
+                        terminal,
+                        logs: Vec::new(),
+                        seq: screen.seq,
+                        screen: Some(ScreenPayload {
+                            cols: screen.cols,
+                            rows: screen.rows,
+                            lib_version: screen.lib_version,
+                            data: base64::engine::general_purpose::STANDARD.encode(&screen.data),
+                        }),
+                    });
+                    spawn_and_stream(state, terminal, project_id, None).await?;
+                    continue;
+                }
+
+                // No emulator (Windows): the saved output, replayed by the view.
                 let output = state.output.terminal(terminal.id);
                 let (saved, unsaved, seq) = output
                     .snapshot(|| {
@@ -183,10 +205,11 @@ pub async fn handle(
                     terminal,
                     logs: logs.into_iter().map(|log| LogEntry { log }).collect(),
                     seq,
+                    screen: None,
                 });
 
                 // Spawn PTY for each terminal
-                spawn_and_stream(state, terminal, project_id, None)?;
+                spawn_and_stream(state, terminal, project_id, None).await?;
             }
 
             let response = WsResponse::ok(msg_id, json!(result));
@@ -233,6 +256,15 @@ pub async fn handle(
             state.broadcaster.send_to_client(client_id, &response.to_json());
         }
 
+        // Commands the shell integration marked on a terminal's screen (see `screen`),
+        // for jumping between them and copying their output. Null without an emulator.
+        "get:terminal-marks" => {
+            let terminal_id = req_i64(data, "terminalId")?;
+            let commands = state.screens.commands(terminal_id).await;
+            let response = WsResponse::ok(msg_id, json!(commands));
+            state.broadcaster.send_to_client(client_id, &response.to_json());
+        }
+
         "get:terminal-commands" => {
             let query = data.as_str().unwrap_or("");
             let results = queries::search_commands(&state.pool, query).await?;
@@ -253,17 +285,6 @@ pub async fn handle(
 /// paste, application cursor keys/keypad; show the cursor and reset colours.
 const FRESH_PROCESS_RESET: &str = "\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[?25h\x1b[0m";
 
-/// Start of a size marker: `ESC ] 7807 ; COLS ; ROWS BEL`, a private OSC that terminals
-/// ignore. Written into a terminal's output whenever its PTY size changes, so a replay
-/// of the logs can resize the view at the same points: programs that redraw in place
-/// (Claude Code) move the cursor by amounts that are only right at the width they drew
-/// for. The terminal view (MyTerminal.tsx) reads them.
-const SIZE_MARKER_PREFIX: &str = "\x1b]7807;";
-
-fn size_marker(cols: u16, rows: u16) -> String {
-    format!("{SIZE_MARKER_PREFIX}{cols};{rows}\x07")
-}
-
 /// Record a new PTY size in the terminal's output, if it changed.
 fn emit_size(state: &AppState, terminal_id: i64, project_id: i64, cols: u16, rows: u16) {
     let output = state.output.terminal(terminal_id);
@@ -273,6 +294,7 @@ fn emit_size(state: &AppState, terminal_id: i64, project_id: i64, cols: u16, row
     let data = size_marker(cols, rows);
     let group = project_id.to_string();
     output.emit(&state.output, &data, |seq| {
+        state.screens.output(terminal_id, seq, &data);
         let msg = WsBroadcast::new("terminal-data", json!({ "data": data, "id": terminal_id, "seq": seq }));
         state.broadcaster.send_to_group(&group, &msg.to_json());
     });
@@ -280,19 +302,34 @@ fn emit_size(state: &AppState, terminal_id: i64, project_id: i64, cols: u16, row
 
 /// Most recent log bytes restored per terminal: enough to fill a 10000-line scrollback
 /// with ordinary output. Older saved output stays on disk (see `cleanup`).
-const MAX_RESTORED_LOG_BYTES: usize = 2_000_000;
+pub(crate) const MAX_RESTORED_LOG_BYTES: usize = 2_000_000;
 
 #[derive(Serialize)]
 struct LogEntry {
     log: String,
 }
 
-/// A terminal as `get:terminals` returns it: the row plus restored output.
+/// A screen to restore the view from: a libghostty-vt snapshot (see `screen`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenPayload {
+    cols: u16,
+    rows: u16,
+    /// The view restores it only with the same libghostty-vt version.
+    lib_version: &'static str,
+    /// Base64.
+    data: String,
+}
+
+/// A terminal as `get:terminals` returns it: the row plus its screen, or (without an
+/// emulator) its saved output to replay.
 #[derive(Serialize)]
 struct TerminalSnapshot<'a> {
     #[serde(flatten)]
     terminal: &'a crate::db::models::Terminal,
     logs: Vec<LogEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen: Option<ScreenPayload>,
     /// Sequence number of the newest output chunk in `logs` (see `OutputLog`).
     seq: u64,
 }
@@ -300,7 +337,7 @@ struct TerminalSnapshot<'a> {
 /// Keep the most recent `budget` bytes of `logs` (oldest first), cutting the oldest
 /// kept entry at a character boundary. The size the kept output starts at goes in
 /// front: the last size marker in what was cut off.
-fn crop_logs(logs: Vec<String>, budget: usize) -> Vec<String> {
+pub(crate) fn crop_logs(logs: Vec<String>, budget: usize) -> Vec<String> {
     let mut kept = Vec::new();
     let mut remaining = budget;
     let mut older = logs.into_iter().rev();
@@ -345,14 +382,22 @@ fn last_size_marker(log: &str, before: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// Spawn a PTY and start streaming its output to WebSocket clients.
-fn spawn_and_stream(
+/// Spawn a PTY and start streaming its output to WebSocket clients (and its screen
+/// emulator, see `screen`).
+async fn spawn_and_stream(
     state: &AppState,
     terminal: &crate::db::models::Terminal,
     project_id: i64,
     meta: Option<(u16, u16)>,
 ) -> Result<()> {
-    let (cols, rows) = meta.unwrap_or((80, 30));
+    // Before any output: the screen starts from what was saved.
+    state.screens.ensure(terminal.id, project_id).await;
+    // A new shell starts at the size its view last had, until the view sends its own.
+    let size = match meta {
+        Some(size) => Some(size),
+        None => state.screens.size(terminal.id).await,
+    };
+    let (cols, rows) = size.unwrap_or((80, 30));
 
     spawn_pty(
         terminal.id,
@@ -379,6 +424,7 @@ fn spawn_and_stream(
     let log = state.output.clone();
     let output = log.terminal(tid);
     let bus = state.bus.clone();
+    let screens = state.screens.clone();
 
     // Saves output in order, up to the sequence number it is told.
     let (save_tx, mut save_rx) = tokio::sync::mpsc::unbounded_channel::<u64>();
@@ -400,6 +446,7 @@ fn spawn_and_stream(
     tokio::task::spawn_blocking(move || {
         let emit = |data: &str| {
             output.emit(&log, data, |seq| {
+                screens.output(tid, seq, data);
                 let msg = WsBroadcast::new("terminal-data", json!({ "data": data, "id": tid, "seq": seq }));
                 broadcaster.send_to_group(&group, &msg.to_json());
             });
@@ -471,6 +518,7 @@ fn spawn_and_stream(
         flush(&mut unsaved);
         // The shell is gone: so is whatever its programs published (see `bus`).
         bus.terminal_exited(tid);
+        screens.process_exited(tid);
         // log_tx drops here, closing the channel so the writer task ends
     });
 

@@ -1413,6 +1413,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostty-vt-sys"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "gio"
 version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4249,6 +4256,7 @@ dependencies = [
  "clap",
  "dirs",
  "futures",
+ "ghostty-vt-sys",
  "libc",
  "mime_guess",
  "portable-pty",

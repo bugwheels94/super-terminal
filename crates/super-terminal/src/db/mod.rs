@@ -38,7 +38,7 @@ pub async fn init() -> Result<SqlitePool> {
     Ok(pool)
 }
 
-async fn create_tables(pool: &SqlitePool) -> Result<()> {
+pub(crate) async fn create_tables(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS projects (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,6 +159,22 @@ async fn create_tables(pool: &SqlitePool) -> Result<()> {
     .await?;
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS idx_terminal_logs_created_at ON terminal_logs(created_at)",
+    )
+    .execute(pool)
+    .await?;
+
+    // Each terminal's screen as its emulator last saved it (see `screen`): a
+    // libghostty-vt snapshot, restorable on the same library version.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS terminal_screens (
+            terminal_id INTEGER PRIMARY KEY,
+            cols INTEGER NOT NULL,
+            rows INTEGER NOT NULL,
+            lib_version TEXT NOT NULL,
+            snapshot BLOB NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            FOREIGN KEY (terminal_id) REFERENCES terminals(id) ON DELETE CASCADE
+        )",
     )
     .execute(pool)
     .await?;

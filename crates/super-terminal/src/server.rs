@@ -220,6 +220,7 @@ pub async fn run(config: Config) -> Result<()> {
     bus::set_pty_env(bus::PtyEnv { url: loopback_url(&config), token: bus.token().to_string() });
     bus::federation::start(bus.clone(), remotes.clone(), pool.clone());
 
+    let screens = crate::screen::Screens::new(pool.clone());
     let state = AppState {
         pool,
         pty_map,
@@ -227,6 +228,7 @@ pub async fn run(config: Config) -> Result<()> {
         remotes: remotes.clone(),
         output: crate::pty::output::OutputLog::new(),
         bus,
+        screens: screens.clone(),
     };
 
     // Determine UI path
@@ -393,6 +395,8 @@ pub async fn run(config: Config) -> Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await;
     remotes.shutdown();
+    // So the next server restores the screens as they are now.
+    screens.save_all(std::time::Duration::from_secs(2)).await;
     result?;
 
     Ok(())
