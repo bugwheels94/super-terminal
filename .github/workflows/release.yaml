@@ -17,6 +17,7 @@ permissions:
 jobs:
   semantic-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       new_release_published: ${{ steps.release.outputs.new_release_published }}
       new_release_version: ${{ steps.release.outputs.new_release_version }}
@@ -35,27 +36,32 @@ jobs:
           NPM_TOKEN: ${{ secrets.SEMANTIC_RELEASE_BOT_NPM_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # The desktop app, and on macOS and Windows the headless server too: it reuses the
+  # app's compiled dependencies and libghostty-vt, so it costs a minute instead of a job.
   build-tauri:
     name: tauri-${{ matrix.artifact }}
     needs: semantic-release
     if: needs.semantic-release.outputs.new_release_published == 'true'
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: macos-latest
-            rust-targets: aarch64-apple-darwin
-            args: --target aarch64-apple-darwin
+            target: aarch64-apple-darwin
             artifact: mac-arm64
+            headless: true
           - platform: ubuntu-latest
-            rust-targets: ''
-            args: ''
+            target: ''
             artifact: ubuntu
+            headless: false
           - platform: windows-latest
-            rust-targets: ''
-            args: ''
+            target: x86_64-pc-windows-msvc
             artifact: windows
+            headless: true
     runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -63,37 +69,38 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust-targets }}
+          targets: ${{ matrix.target }}
+      # Compiled dependencies and libghostty-vt (a workspace crate, built into its
+      # OUT_DIR) from the last release.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
       # libghostty-vt, the server's terminal emulator, builds with Zig (the version
       # crates/ghostty-vt-sys/build.rs names). Not used on Windows yet.
       - uses: mlugg/setup-zig@v2
-        if: matrix.platform != 'windows-latest'
+        if: runner.os != 'Windows'
         with:
           version: 0.17.1
       - name: Install system dependencies (Ubuntu)
-        if: matrix.platform == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - run: npm install --legacy-peer-deps
+      - run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Check libghostty-vt versions match (UI and server)
         run: node scripts/check-ghostty-versions.mjs
-      - name: Set version (Unix)
-        if: matrix.platform != 'windows-latest'
-        run: npm --no-git-tag-version version $VERSION
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
-      - name: Set version (Windows)
-        if: matrix.platform == 'windows-latest'
-        run: npm --no-git-tag-version version $env:VERSION
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
+      - name: Set version
+        shell: bash
+        run: |
+          npm --no-git-tag-version version "$VERSION"
+          sed -i.bak 's/^version = ".*" # x-release-please-version/version = "'"$VERSION"'" # x-release-please-version/' crates/super-terminal/Cargo.toml
       # MSI versions are numeric (major.minor.patch.build), so a pre-release such as
       # 4.0.0-beta.1 gets the MSI version 4.0.0.1.
       - name: Set MSI version (Windows pre-releases)
-        if: matrix.platform == 'windows-latest' && contains(needs.semantic-release.outputs.new_release_version, '-')
+        if: runner.os == 'Windows' && contains(env.VERSION, '-')
         shell: bash
         run: |
           node -e '
@@ -105,14 +112,12 @@ jobs:
             fs.writeFileSync(path, JSON.stringify(conf, null, 2) + "\n");
             console.log(`MSI version ${base}.${build}`);
           '
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
       # Sign with a fixed self-signed certificate when one is configured. macOS keeps
       # permissions given to the app (Accessibility, Input Monitoring, ...) across
       # updates signed by the same certificate; ad-hoc signed builds lose them on every
       # update. Without the secrets, builds stay ad-hoc signed.
       - name: Import signing certificate (macOS)
-        if: matrix.platform == 'macos-latest'
+        if: runner.os == 'macOS'
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -141,29 +146,50 @@ jobs:
         with:
           tagName: ${{ needs.semantic-release.outputs.tag_name }}
           releaseName: Super Terminal ${{ needs.semantic-release.outputs.new_release_version }}
-          args: ${{ matrix.args }}
+          args: ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      # The app build left the UI in dist/, which the server embeds.
+      - name: Build headless binary
+        if: matrix.headless
+        run: cargo build --release --target ${{ matrix.target }} -p super-terminal
+      - name: Package headless binary (macOS)
+        if: matrix.headless && runner.os != 'Windows'
+        run: |
+          mkdir -p dist-headless
+          cp target/${{ matrix.target }}/release/super-terminal dist-headless/super-terminal-headless
+          cd dist-headless && tar czf ../super-terminal-headless-${{ matrix.target }}.tar.gz super-terminal-headless
+      - name: Package headless binary (Windows)
+        if: matrix.headless && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-headless
+          Copy-Item "target/${{ matrix.target }}/release/super-terminal.exe" "dist-headless/super-terminal-headless.exe"
+          Compress-Archive -Path "dist-headless/super-terminal-headless.exe" -DestinationPath "super-terminal-headless-${{ matrix.target }}.zip"
+      - name: Upload headless binary to release
+        if: matrix.headless
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ needs.semantic-release.outputs.tag_name }} super-terminal-headless-* --clobber
 
+  # The Linux headless servers (static musl builds; the Linux app is a glibc build).
   build-headless:
     name: headless-${{ matrix.artifact }}
     needs: semantic-release
     if: needs.semantic-release.outputs.new_release_published == 'true'
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            artifact: mac-arm64
           - platform: ubuntu-latest
             target: x86_64-unknown-linux-musl
             artifact: linux-x64
           - platform: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             artifact: linux-arm64
-          - platform: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact: windows-x64
     runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -171,50 +197,32 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      # libghostty-vt, the server's terminal emulator, builds with Zig (the version
-      # crates/ghostty-vt-sys/build.rs names). Not used on Windows yet.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
       - uses: mlugg/setup-zig@v2
-        if: matrix.platform != 'windows-latest'
         with:
           version: 0.17.1
-      - name: Install musl tools (Linux)
-        if: contains(matrix.target, 'musl')
+      - name: Install musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build UI
         run: |
-          npm install --legacy-peer-deps
+          npm ci --legacy-peer-deps --no-audit --no-fund
           npm run build
-      - name: Set Cargo version (Unix)
-        if: matrix.platform != 'windows-latest'
+      - name: Set Cargo version
         run: |
           sed -i.bak 's/^version = ".*" # x-release-please-version/version = "'"$VERSION"'" # x-release-please-version/' crates/super-terminal/Cargo.toml
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
-      - name: Set Cargo version (Windows)
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        run: |
-          (Get-Content crates/super-terminal/Cargo.toml) -replace '^version = ".*" # x-release-please-version', "version = `"$env:VERSION`" # x-release-please-version" | Set-Content crates/super-terminal/Cargo.toml
-        env:
-          VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
       - name: Build headless binary
         run: cargo build --release --target ${{ matrix.target }} -p super-terminal
-      - name: Package binary (Unix)
-        if: matrix.platform != 'windows-latest'
+      - name: Package binary
         run: |
           mkdir -p dist-headless
           cp target/${{ matrix.target }}/release/super-terminal dist-headless/super-terminal-headless
           cd dist-headless && tar czf ../super-terminal-headless-${{ matrix.target }}.tar.gz super-terminal-headless
-      - name: Package binary (Windows)
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist-headless
-          Copy-Item "target/${{ matrix.target }}/release/super-terminal.exe" "dist-headless/super-terminal-headless.exe"
-          Compress-Archive -Path "dist-headless/super-terminal-headless.exe" -DestinationPath "super-terminal-headless-${{ matrix.target }}.zip"
       - name: Upload headless binary to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -224,6 +232,7 @@ jobs:
     name: update-homebrew
     needs: [semantic-release, build-tauri, build-headless]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Download release assets
         env:
