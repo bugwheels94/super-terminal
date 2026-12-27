@@ -36,6 +36,17 @@ import { Drawer } from "../components/Drawer";
 import { CommandMarks, trackCommands } from "../../utils/commandMarks";
 import { reportError, showInfo } from "../../utils/notify";
 import { shellQuote, uploadFile } from "../../utils/upload";
+import { BusEvent, focusIsForTerminal, itemIsForTerminal, useBusEvent, useBusItems } from "../../services/bus";
+
+/** Short label for why a terminal needs you (bus item `data.kind`). */
+const NEEDS_YOU_LABELS: Record<string, string> = {
+  permission: "needs approval",
+  question: "has a question",
+  plan: "plan to review",
+  done: "done",
+  idle: "waiting",
+  error: "error",
+};
 
 /** Copy without the clipboard API too (it needs a secure page: not plain http on a LAN). */
 function copyText(text: string) {
@@ -245,6 +256,26 @@ export const MyTerminal = memo(
       }, [commandToExecute, executeCommand, setCommandToExecute]);
 
       const stateRef = useRef<{ xterm: XTerm; addons: Addons; marks: CommandMarks } | null>(null);
+
+      // Bus items published from this terminal that need the user (e.g. Claude waiting).
+      const busItems = useBusItems();
+      const needsYou = useMemo(
+        () => busItems.filter((i) => i.data?.state === "needs_input" && itemIsForTerminal(i, conn, terminal.id)),
+        [busItems, conn, terminal.id],
+      );
+      // `ui/focus` (e.g. sent by Hammerspoon after switching desktops): focus and flash.
+      const [flash, setFlash] = useState(false);
+      const onFocusEvent = useCallback(
+        (event: BusEvent) => {
+          if (!focusIsForTerminal(event.data, conn, terminal.id)) return;
+          stateRef.current?.xterm.focus();
+          containerRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          setFlash(true);
+          setTimeout(() => setFlash(false), 1200);
+        },
+        [conn, terminal.id],
+      );
+      useBusEvent("ui/focus", onFocusEvent);
       /** Buffer line that was right-clicked: "Copy command output" copies that command. */
       const contextLineRef = useRef<number | undefined>(undefined);
       const commandAction = useCallback((action: "previous" | "next" | "copy") => {
@@ -645,7 +676,7 @@ export const MyTerminal = memo(
       return (
         <div
           ref={containerRef}
-          className="terminal-panel"
+          className={`terminal-panel${needsYou.length ? " terminal-panel--needs-you" : ""}${flash ? " terminal-panel--flash" : ""}`}
           onDragOver={onDragOver}
           onDragLeave={onDragLeave}
           onDrop={onDrop}
@@ -661,6 +692,16 @@ export const MyTerminal = memo(
                 </span>
               )}
               {terminal.title || "Terminal"}
+              {needsYou.length > 0 && (
+                <span
+                  className={`terminal-needs-you${needsYou.every((i) => i.stale) ? " terminal-needs-you--stale" : ""}`}
+                  title={needsYou
+                    .map((i) => [i.data?.title, i.data?.detail].filter(Boolean).join(": ") + (i.stale ? " (connection down, may be out of date)" : ""))
+                    .join("\n")}
+                >
+                  🔔 {NEEDS_YOU_LABELS[needsYou[needsYou.length - 1].data?.kind] || "needs you"}
+                </span>
+              )}
             </span>
             <div className="terminal-actions">
               <button title="Reload" onClick={() => executeCommand("restart")}>

@@ -2,7 +2,7 @@ use anyhow::Result;
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        Path, WebSocketUpgrade,
+        Path, Query, WebSocketUpgrade,
     },
     http::{header, HeaderMap, StatusCode, Uri},
     response::{Html, IntoResponse, Redirect, Response},
@@ -19,6 +19,7 @@ use tracing::{error, info};
 #[folder = "../../dist/"]
 struct UiAssets;
 
+use crate::bus::{self, Bus};
 use crate::cleanup;
 use crate::config::Config;
 use crate::db;
@@ -29,7 +30,7 @@ use crate::remote::http::percent_decode;
 use crate::remote::{self, RemoteManager};
 use crate::ws::broadcast::Broadcaster;
 use crate::ws::protocol::{WsMessage, WsResponse};
-use crate::ws::routes::{connection, project, shell_script, terminal, AppState};
+use crate::ws::routes::{bus as bus_routes, connection, project, shell_script, terminal, AppState};
 
 /// Default password from the config; while it is unchanged, no password is required.
 const DEFAULT_PASSWORD: &str = "password";
@@ -73,6 +74,19 @@ impl ServerState {
         self.token
             .as_ref()
             .map_or(true, |t| auth::constant_time_eq(auth::token(password).as_bytes(), t.as_bytes()))
+    }
+
+    /// Bus HTTP endpoints: the bus token header is required (also with a password set:
+    /// the cookie alone would let any page in the user's browser publish).
+    fn bus_guard(&self, headers: &HeaderMap) -> std::result::Result<(), Response> {
+        if !origin_allowed(headers, self.password_set()) {
+            return Err(StatusCode::FORBIDDEN.into_response());
+        }
+        let token = headers.get(bus::TOKEN_HEADER).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        if !self.app.bus.accepts_token(token.trim()) {
+            return Err((StatusCode::UNAUTHORIZED, "Missing or wrong X-ST-Token").into_response());
+        }
+        Ok(())
     }
 
     /// The `st_auth` token cookie, or the plain `password` cookie older releases (and
@@ -177,6 +191,16 @@ fn origin_allowed(headers: &HeaderMap, password_set: bool) -> bool {
 }
 
 
+/// Address of this server for programs on the same machine (terminals' publishers).
+fn loopback_url(config: &Config) -> String {
+    let host = match config.host.as_str() {
+        "" | "0.0.0.0" | "::" | "[::]" | "localhost" => "127.0.0.1".to_string(),
+        h if h.contains(':') && !h.starts_with('[') => format!("[{h}]"),
+        h => h.to_string(),
+    };
+    format!("http://{host}:{}", config.port)
+}
+
 /// Run the super-terminal server.
 pub async fn run(config: Config) -> Result<()> {
     let pool = db::init().await?;
@@ -191,12 +215,18 @@ pub async fn run(config: Config) -> Result<()> {
     let broadcaster = Broadcaster::new();
     let remotes = RemoteManager::new(pool.clone(), broadcaster.clone());
 
+    // Message bus: terminals learn where to publish from their environment.
+    let bus = Bus::new(broadcaster.clone(), config.bus.sinks.clone());
+    bus::set_pty_env(bus::PtyEnv { url: loopback_url(&config), token: bus.token().to_string() });
+    bus::federation::start(bus.clone(), remotes.clone(), pool.clone());
+
     let state = AppState {
         pool,
         pty_map,
         broadcaster,
         remotes: remotes.clone(),
         output: crate::pty::output::OutputLog::new(),
+        bus,
     };
 
     // Determine UI path
@@ -243,6 +273,74 @@ pub async fn run(config: Config) -> Result<()> {
                     "port": port,
                     "pid": std::process::id(),
                 }))
+            }),
+        )
+        // Message bus (see `bus`). Every route needs the bus token header; browsers can't
+        // send it cross-site without a CORS preflight, which this server never allows.
+        .route(
+            "/bus/publish",
+            post({
+                let st = server_state.clone();
+                move |headers: HeaderMap, body: String| async move {
+                    if let Err(r) = st.bus_guard(&headers) {
+                        return r;
+                    }
+                    let msg: bus::Publish = match serde_json::from_str(&body) {
+                        Ok(m) => m,
+                        Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid message: {e}")).into_response(),
+                    };
+                    let origin = bus_routes::origin_for(&st.app, msg.terminal).await;
+                    match st.app.bus.publish(msg, origin) {
+                        Ok(()) => Json(json!({ "ok": true })).into_response(),
+                        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/bus/hook/claude",
+            post({
+                let st = server_state.clone();
+                move |headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>, body: String| async move {
+                    if let Err(r) = st.bus_guard(&headers) {
+                        return r;
+                    }
+                    let payload: serde_json::Value = match serde_json::from_str(&body) {
+                        Ok(v) => v,
+                        Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid hook payload: {e}")).into_response(),
+                    };
+                    let pid = q.get("pid").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p > 1);
+                    let terminal = q.get("terminal").and_then(|t| t.parse::<i64>().ok());
+                    match bus_routes::claude_hook(&st.app, &payload, pid, terminal).await {
+                        Ok(()) => Json(json!({ "ok": true })).into_response(),
+                        Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/bus/items",
+            get({
+                let st = server_state.clone();
+                move |headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+                    if let Err(r) = st.bus_guard(&headers) {
+                        return r;
+                    }
+                    Json(st.app.bus.snapshot(q.get("topic").map(String::as_str))).into_response()
+                }
+            }),
+        )
+        .route(
+            "/bus/reconnect",
+            post({
+                let st = server_state.clone();
+                move |headers: HeaderMap| async move {
+                    if let Err(r) = st.bus_guard(&headers) {
+                        return r;
+                    }
+                    st.app.remotes.reconnect_all();
+                    Json(json!({ "ok": true })).into_response()
+                }
             }),
         )
         .route(
@@ -411,6 +509,7 @@ async fn handle_message(state: &AppState, client_id: u64, text: &str) {
             shell_script::handle(state, client_id, &msg.name, &msg.data, msg.id).await
         }
         "connection" => connection::handle(state, client_id, &msg.name, &msg.data, msg.id).await,
+        "bus" => bus_routes::handle(state, client_id, &msg.name, &msg.data, msg.id).await,
         other => Err(anyhow::anyhow!("Unknown namespace: {other}")),
     };
 

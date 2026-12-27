@@ -628,6 +628,26 @@ pub async fn delete_connection(pool: &SqlitePool, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// For a connection: remote project slug → slug of the local project showing it.
+pub async fn local_projects_for_connection(
+    pool: &SqlitePool,
+    connection_id: i64,
+) -> Result<std::collections::HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT pr.remote_project_slug, p.slug FROM project_remotes pr
+         JOIN projects p ON p.id = pr.project_id
+         WHERE pr.connection_id = ? ORDER BY pr.position, pr.id",
+    )
+    .bind(connection_id)
+    .fetch_all(pool)
+    .await?;
+    let mut map = std::collections::HashMap::new();
+    for (remote, local) in rows {
+        map.entry(remote).or_insert(local);
+    }
+    Ok(map)
+}
+
 pub async fn get_project_remotes(pool: &SqlitePool, project_id: i64) -> Result<Vec<ProjectRemote>> {
     let rows = sqlx::query_as::<_, ProjectRemote>(
         "SELECT id, project_id, connection_id, remote_project_slug, position, terminals_cache

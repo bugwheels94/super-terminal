@@ -1,4 +1,5 @@
 pub(crate) mod auth;
+pub mod bus;
 pub mod cleanup;
 pub mod config;
 pub mod daemon;

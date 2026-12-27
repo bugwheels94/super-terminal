@@ -1,12 +1,13 @@
 import './App.css';
 import 'xterm/css/xterm.css';
-import { Routes, Route, useParams } from 'react-router-dom';
+import { Routes, Route, useNavigate, useParams } from 'react-router-dom';
 // const Project = React.lazy(() => import('./pages/Project/Project'));
 import Project from './pages/Project/Project';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ws } from './utils/socket';
 import ConnectionLoginModal from './pages/Connections/ConnectionLoginModal';
 import { useProjectBroadcasts } from './services/project';
+import { BusEvent, useBusEvent } from './services/bus';
 function ProjectRoute({ wsKey }: { wsKey: number }) {
 	const { projectSlug } = useParams<'projectSlug'>();
 	return <Project key={`${wsKey}-${projectSlug}`} />;
@@ -15,6 +16,17 @@ function ProjectRoute({ wsKey }: { wsKey: number }) {
 function App() {
 	const [key, setKey] = useState(0);
 	useProjectBroadcasts();
+	// `ui/open` on the bus (e.g. from the Hammerspoon overlay): the focused window opens
+	// that project. Only the focused one, so other windows keep their projects.
+	const navigate = useNavigate();
+	const onOpenProject = useCallback(
+		(event: BusEvent) => {
+			const slug = event.data?.project;
+			if (typeof slug === 'string' && slug && document.hasFocus()) navigate(`/${encodeURIComponent(slug)}`);
+		},
+		[navigate]
+	);
+	useBusEvent('ui/open', onOpenProject);
 	// A file dropped outside a terminal would make the page navigate to it.
 	useEffect(() => {
 		const ignore = (e: DragEvent) => {

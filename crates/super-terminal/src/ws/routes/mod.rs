@@ -1,3 +1,4 @@
+pub mod bus;
 pub mod connection;
 pub mod project;
 pub mod shell_script;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
+use crate::bus::Bus;
 use crate::pty::output::OutputLog;
 use crate::pty::PtyMap;
 use crate::remote::RemoteManager;
@@ -20,4 +22,5 @@ pub struct AppState {
     pub broadcaster: Arc<Broadcaster>,
     pub remotes: Arc<RemoteManager>,
     pub output: Arc<OutputLog>,
+    pub bus: Arc<Bus>,
 }

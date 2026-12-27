@@ -327,6 +327,7 @@ fn spawn_and_stream(
     let pty_map = state.pty_map.clone();
     let log = state.output.clone();
     let output = log.terminal(tid);
+    let bus = state.bus.clone();
 
     // Saves output in order, up to the sequence number it is told.
     let (save_tx, mut save_rx) = tokio::sync::mpsc::unbounded_channel::<u64>();
@@ -412,6 +413,8 @@ fn spawn_and_stream(
             }
         }
         flush(&mut unsaved);
+        // The shell is gone: so is whatever its programs published (see `bus`).
+        bus.terminal_exited(tid);
         // log_tx drops here, closing the channel so the writer task ends
     });
 

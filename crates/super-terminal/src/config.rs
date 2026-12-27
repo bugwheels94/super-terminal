@@ -18,6 +18,17 @@ pub struct Config {
     pub key: Option<String>,
     #[serde(default)]
     pub ui_path: Option<String>,
+    /// Message bus settings (script sinks).
+    #[serde(default)]
+    pub bus: BusConfig,
+}
+
+/// `bus:` in the config file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BusConfig {
+    /// Commands run for bus changes (see `bus::sinks`).
+    #[serde(default)]
+    pub sinks: Vec<crate::bus::sinks::SinkConfig>,
 }
 
 fn default_port() -> u16 {
@@ -39,6 +50,7 @@ impl Default for Config {
             cert: None,
             key: None,
             ui_path: None,
+            bus: BusConfig::default(),
         }
     }
 }
@@ -90,4 +102,23 @@ pub fn database_path() -> PathBuf {
 
 pub fn is_windows() -> bool {
     cfg!(target_os = "windows")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_bus_sinks_and_keeps_defaults() {
+        let yaml = "bus:\n  sinks:\n    - command: ~/sink.sh\n      when: all\n      timeoutMs: 3000\n    - command: other\n";
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.port, 3879);
+        assert_eq!(config.auth_password, "password");
+        let sinks = &config.bus.sinks;
+        assert_eq!(sinks.len(), 2);
+        assert_eq!(sinks[0].when, crate::bus::sinks::When::All);
+        assert_eq!(sinks[0].timeout_ms, 3000);
+        assert_eq!(sinks[1].when, crate::bus::sinks::When::New);
+        assert!(sinks[1].topics.is_empty());
+    }
 }

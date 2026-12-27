@@ -93,6 +93,44 @@ super-terminal-headless --port 4000 --host 0.0.0.0
 SUPER_TERMINAL_PORT=4000 SUPER_TERMINAL_HOST=0.0.0.0 super-terminal-headless
 ```
 
+## Message bus
+
+Programs publish JSON to the server on their own machine. The desktop app also shows
+items from connected remotes (devpods) and refreshes them after a reconnect.
+
+- **Item** (has a key): kept until it's cleared, its `--pid` exits, its `--ttl` ends, or its terminal exits.
+- **Event** (no key): delivered only to current listeners (e.g. `ui/focus`).
+
+```bash
+super-terminal-headless publish ci/deploy -k staging -d '{"state":"needs_input","title":"approve deploy"}'
+super-terminal-headless publish ci/deploy -k staging --clear
+```
+
+| HTTP (header `X-ST-Token`, from `~/.config/super-terminal/bus-token`) | |
+|---|---|
+| `POST /bus/publish` | `{topic, key?, data, retain?, clear?, ttl?, pid?, terminal?}` |
+| `GET /bus/items?topic=agent/%23` | current items (`*` one level, `#` the rest) |
+| `POST /bus/hook/claude` | Claude Code hook payload |
+| `POST /bus/reconnect` | retry remote connections now |
+
+WebSocket namespace `bus`: `get:items`, then `bus-change` broadcasts; `post:publish`.
+
+**Claude Code:** `super-terminal-headless install-claude-hooks`. Each session that needs you
+(approval, question, plan, done, error) becomes an item under `agent/claude` and gets a 🔔
+badge on its terminal.
+
+**Hammerspoon:** [SuperTerminal.spoon](integrations/hammerspoon/README.md): ⌥⌥ overlay of all projects and waiting sessions.
+
+**Sinks:** run a command per change (JSON on stdin):
+
+```yaml
+bus:
+  sinks:
+    - command: ~/notify.sh
+      topics: ["agent/#"]   # default: all
+      when: new             # new | changed | all
+```
+
 ## Development
 
 ```bash
