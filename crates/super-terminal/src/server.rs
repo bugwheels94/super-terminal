@@ -238,6 +238,7 @@ pub async fn run(config: Config) -> Result<()> {
     if token.is_some() {
         info!("Password protection is enabled");
     }
+    bus_routes::start_project_items(state.clone());
     let server_state = Arc::new(ServerState { app: state, token });
     let port = config.port;
 
@@ -289,8 +290,7 @@ pub async fn run(config: Config) -> Result<()> {
                         Ok(m) => m,
                         Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid message: {e}")).into_response(),
                     };
-                    let origin = bus_routes::origin_for(&st.app, msg.terminal).await;
-                    match st.app.bus.publish(msg, origin) {
+                    match bus_routes::publish(&st.app, msg).await {
                         Ok(()) => Json(json!({ "ok": true })).into_response(),
                         Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
                     }
@@ -298,20 +298,20 @@ pub async fn run(config: Config) -> Result<()> {
             }),
         )
         .route(
-            "/bus/hook/claude",
+            "/bus/hook/{dialect}",
             post({
                 let st = server_state.clone();
-                move |headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>, body: String| async move {
+                move |Path(dialect): Path<String>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>, body: String| async move {
                     if let Err(r) = st.bus_guard(&headers) {
                         return r;
                     }
                     let payload: serde_json::Value = match serde_json::from_str(&body) {
                         Ok(v) => v,
-                        Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid hook payload: {e}")).into_response(),
+                        Err(e) => return (StatusCode::BAD_REQUEST, format!("Invalid report: {e}")).into_response(),
                     };
                     let pid = q.get("pid").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p > 1);
                     let terminal = q.get("terminal").and_then(|t| t.parse::<i64>().ok());
-                    match bus_routes::claude_hook(&st.app, &payload, pid, terminal).await {
+                    match bus_routes::agent_hook(&st.app, &dialect, &payload, pid, terminal).await {
                         Ok(()) => Json(json!({ "ok": true })).into_response(),
                         Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
                     }
@@ -327,19 +327,6 @@ pub async fn run(config: Config) -> Result<()> {
                         return r;
                     }
                     Json(st.app.bus.snapshot(q.get("topic").map(String::as_str))).into_response()
-                }
-            }),
-        )
-        .route(
-            "/bus/reconnect",
-            post({
-                let st = server_state.clone();
-                move |headers: HeaderMap| async move {
-                    if let Err(r) = st.bus_guard(&headers) {
-                        return r;
-                    }
-                    st.app.remotes.reconnect_all();
-                    Json(json!({ "ok": true })).into_response()
                 }
             }),
         )
@@ -512,6 +499,10 @@ async fn handle_message(state: &AppState, client_id: u64, text: &str) {
         "bus" => bus_routes::handle(state, client_id, &msg.name, &msg.data, msg.id).await,
         other => Err(anyhow::anyhow!("Unknown namespace: {other}")),
     };
+    // Project list or running state changed: republish the bus's project items now.
+    if (msg.namespace == "project" && !msg.name.starts_with("get:")) || (msg.namespace == "terminal" && msg.name == "get:terminals") {
+        bus_routes::projects_changed();
+    }
 
     if let Err(e) = result {
         error!(

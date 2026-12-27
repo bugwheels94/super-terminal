@@ -2,11 +2,12 @@
 
 A Hammerspoon overlay for [Super Terminal](../../README.md).
 
-- **⌥⌥** (double-tap) toggles the overlay: one row per project (desktop, running, waiting count),
-  plus one line per Claude session that needs you (local or devpod).
+- **⌥⌥** (double-tap) toggles the overlay: one row per project open in a Super Terminal window
+  (desktop, running, waiting count), plus one line per Claude session that needs you (local or
+  devpod). Sessions of projects that aren't open are listed under "Other sessions".
 - **1–9** jump to a project (its first waiting session if any), **↑↓ ⏎** or click to pick a row, **Esc** closes.
-- A jump focuses the project's window, then the session's terminal. Projects that aren't open
-  open in the window on your current desktop.
+- A jump switches to the project's desktop, focuses its window, then the session's terminal
+  (`ui/focus`). Sessions whose project isn't open in a window can't be jumped to.
 - You get a notification for each new waiting session. Clicking it jumps there.
 
 ## Install
@@ -34,6 +35,8 @@ spoon.SuperTerminal:start({
   sound = "Glass",          -- or function(desktop, slug)
   label = nil,              -- function(desktop, slug) → prefix text
   go = nil,                 -- function(desktop): switch desktops yourself
+  slots = nil,              -- function() → { {name, label, slug, go}, ... }: overlay keys 1..n are your own slots
+  windowTitle = "^(.-) | Super Terminal$",  -- Lua pattern: a hub window's title → project name
   onChange = nil,           -- function(spoon), e.g. to update a menu bar
 })
 spoon.SuperTerminal:bindHotkeys({ toggle = { { "ctrl", "alt" }, "space" } })
@@ -42,8 +45,10 @@ spoon.SuperTerminal:bindHotkeys({ toggle = { { "ctrl", "alt" }, "space" } })
 `desktop` is the number of the desktop showing the project's window (from its title
 `<project> | Super Terminal`).
 
-Methods: `showOverlay`, `hideOverlay`, `toggleOverlay`, `count`, `menuItems`, `desktopProjects` (desktop → project), `jumpToProject`,
-`publish`, `noteHotkey`, `stop`.
+Methods: `showOverlay`, `hideOverlay`, `toggleOverlay`, `count`, `menuItems`, `desktopProjects` (desktop → project),
+`projectName` (project → display name), `jumpToProject`, `publish`, `noteHotkey`, `stop`.
+
+It only uses the [bus protocol](../../docs/bus-protocol.md), so it works with any hub that implements it.
 
 ## Limits
 

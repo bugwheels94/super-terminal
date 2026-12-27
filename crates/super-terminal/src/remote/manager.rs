@@ -311,17 +311,6 @@ impl RemoteManager {
         self.state().running_ids()
     }
 
-    /// Retry every running connection now instead of after its current wait (e.g. the
-    /// computer just woke up and the old ssh sessions are gone).
-    pub fn reconnect_all(&self) {
-        let state = self.state();
-        for id in state.running_ids() {
-            if let Some(supervisor) = state.supervisor(id) {
-                supervisor.wake.notify_waiters();
-            }
-        }
-    }
-
     fn login(&self, id: i64) -> Option<Arc<LoginPty>> {
         self.state().supervisor(id).map(|s| s.login.clone())
     }

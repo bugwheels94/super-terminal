@@ -13,7 +13,7 @@
 //! Changes go to the WebSocket group `bus` as `bus-change` broadcasts:
 //! `{op: "set", item, new, seq}`, `{op: "clear", item, seq}` or `{op: "event", event, seq}`.
 
-pub mod claude;
+pub mod agent;
 pub mod cli;
 pub mod federation;
 pub mod sinks;
@@ -171,7 +171,7 @@ pub struct Bus {
     token: String,
     host: String,
     /// Last prompt per Claude session, used as the title of its items.
-    claude_prompts: Mutex<HashMap<String, String>>,
+    agent_prompts: Mutex<HashMap<String, String>>,
 }
 
 pub fn now_ms() -> u64 {
@@ -186,7 +186,7 @@ impl Bus {
             sinks: sinks::Sinks::start(sink_configs),
             token: load_or_create_token(),
             host: hostname(),
-            claude_prompts: Mutex::new(HashMap::new()),
+            agent_prompts: Mutex::new(HashMap::new()),
         });
         // Items whose process exited or whose ttl ran out.
         let weak = Arc::downgrade(&bus);
@@ -440,10 +440,10 @@ impl Bus {
         self.clear_where(|i| i.id.starts_with(&prefix));
     }
 
-    // ── Claude adapter state ───────────────────────────────────────────────
+    // ── Agent sessions (see `agent`) ───────────────────────────────────────────────
 
     pub(crate) fn remember_prompt(&self, session: &str, prompt: Option<&str>) {
-        let mut prompts = self.claude_prompts.lock().unwrap();
+        let mut prompts = self.agent_prompts.lock().unwrap();
         match prompt {
             Some(p) => {
                 prompts.insert(session.to_string(), p.to_string());
@@ -455,7 +455,7 @@ impl Bus {
     }
 
     pub(crate) fn last_prompt(&self, session: &str) -> Option<String> {
-        self.claude_prompts.lock().unwrap().get(session).cloned()
+        self.agent_prompts.lock().unwrap().get(session).cloned()
     }
 
     // ── Internals ──────────────────────────────────────────────────────────
@@ -637,7 +637,7 @@ mod tests {
             sinks: sinks::Sinks::disabled(),
             token: "t".repeat(64),
             host: "here".into(),
-            claude_prompts: Mutex::new(HashMap::new()),
+            agent_prompts: Mutex::new(HashMap::new()),
         })
     }
 

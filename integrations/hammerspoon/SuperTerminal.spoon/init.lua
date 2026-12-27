@@ -14,10 +14,11 @@ local DEFAULTS = {
   sound = "Glass",
   label = nil,
   go = nil,
+  slots = nil,
   onChange = nil,
   overlayWidth = 960,
   app = "Super Terminal",
-  bundleID = "com.super-terminal.desktop",
+  windowTitle = "^(.-) | Super Terminal$",
 }
 
 local KIND_TEXT = {
@@ -26,6 +27,12 @@ local KIND_TEXT = {
 }
 local TAP_MAX, DOUBLE_GAP = 0.30, 0.40
 local SETTINGS_KEY = "SuperTerminal.desktops"
+local PROJECT_TOPIC = "project"
+
+local function isProject(item)
+  return type(item) == "table" and item.topic == PROJECT_TOPIC and type(item.key) == "string"
+    and not (item.origin and item.origin.connection)
+end
 
 local function needsYou(item)
   return type(item) == "table" and type(item.data) == "table" and item.data.state == "needs_input"
@@ -47,7 +54,7 @@ local function call(fn, ...)
 end
 
 function obj:init()
-  self.items, self.projects, self.running, self.pending = {}, {}, {}, {}
+  self.items, self.projects, self.pending = {}, {}, {}
   self.reqId, self.retry = 0, 1
   self.seenDesktop = hs.settings.get(SETTINGS_KEY) or {}
   self.winSlug = {}
@@ -58,7 +65,12 @@ end
 
 function obj:_slugOf(win)
   local title = win and win:title() or ""
-  return title:match("^(.-) | Super Terminal$")
+  local name = title:match(self.config.windowTitle)
+  if not name then return nil end
+  for slug, p in pairs(self.projects) do
+    if p.name == name then return slug end
+  end
+  return name
 end
 
 function obj:_desktopOf(win)
@@ -135,15 +147,6 @@ function obj:_windowFor(slug)
   return any
 end
 
-function obj:_anyWindow()
-  local any
-  for _, w in ipairs(self.windows:getWindows()) do
-    if self:_onCurrentDesktop(w) then return w end
-    any = any or w
-  end
-  return any
-end
-
 function obj:locate(slug)
   local win = self:_windowFor(slug)
   local desktop = win and self:_desktopOf(win)
@@ -204,43 +207,38 @@ function obj:_onMessage(msg)
   local name = msg.name
   if name == "bus-change" then
     self:_onChange(msg.data or {})
-  elseif type(name) == "string" and name:find("project") then
-    if self.projectTimer then self.projectTimer:stop() end
-    self.projectTimer = hs.timer.doAfter(0.3, function() self:_refreshProjects() end)
   end
 end
 
 function obj:resync()
   self:_request("bus", "get:items", nil, function(data)
     if type(data) ~= "table" then return end
-    local fresh = {}
+    local fresh, projects = {}, {}
     for _, it in ipairs(data.items or {}) do
       if needsYou(it) then fresh[it.id] = it end
+      if isProject(it) then projects[it.key] = self:_project(it) end
     end
-    self.items = fresh
+    self.items, self.projects = fresh, projects
     self:_changed()
   end)
-  self:_refreshProjects()
 end
 
-function obj:_refreshProjects()
-  self:_request("project", "get:projects", nil, function(data)
-    if type(data) ~= "table" then return end
-    self.projects = data
-    self:_changed()
-  end)
-  self:_request("project", "get:running-projects", nil, function(data)
-    if type(data) ~= "table" then return end
-    local running = {}
-    for _, id in ipairs(data) do running[id] = true end
-    self.running = running
-    self:_changed()
-  end)
+function obj:_project(item)
+  local d = type(item.data) == "table" and item.data or {}
+  return { name = type(d.name) == "string" and d.name or item.key, running = d.running == true }
+end
+
+function obj:projectName(slug)
+  local p = self.projects[slug]
+  if p then return p.name end
+  return slug ~= "" and slug or "(unnamed)"
 end
 
 function obj:_onChange(change)
   local item = change.item
-  if change.op == "set" and item then
+  if isProject(item) then
+    self.projects[item.key] = change.op == "set" and self:_project(item) or nil
+  elseif change.op == "set" and item then
     if needsYou(item) then
       local isNew = change.new
       if isNew == nil then isNew = self.items[item.id] == nil end
@@ -285,13 +283,10 @@ function obj:_sortedItems(list)
 end
 
 function obj:_entries()
-  local known, bySlug, orphans = {}, {}, {}
-  for _, p in ipairs(self.projects) do
-    if type(p.slug) == "string" then known[p.slug] = true end
-  end
+  local bySlug, orphans = {}, {}
   for _, it in pairs(self.items) do
     local slug = it.origin and it.origin.project
-    if type(slug) == "string" and known[slug] then
+    if type(slug) == "string" and self.projects[slug] then
       bySlug[slug] = bySlug[slug] or {}
       table.insert(bySlug[slug], it)
     else
@@ -299,15 +294,12 @@ function obj:_entries()
     end
   end
   local entries = {}
-  for _, p in ipairs(self.projects) do
-    if type(p.slug) == "string" then
-      local loc = self:locate(p.slug)
-      table.insert(entries, {
-        slug = p.slug, desktop = loc.desktop, win = loc.win,
-        running = self.running[p.id] and true or false,
-        items = self:_sortedItems(bySlug[p.slug] or {}),
-      })
-    end
+  for slug, p in pairs(self.projects) do
+    local loc = self:locate(slug)
+    table.insert(entries, {
+      slug = slug, desktop = loc.desktop, win = loc.win, running = p.running,
+      items = self:_sortedItems(bySlug[slug] or {}),
+    })
   end
   table.sort(entries, function(a, b)
     local da, db = a.desktop or 1000, b.desktop or 1000
@@ -332,17 +324,47 @@ function obj:_model()
       })
     end
   end
-  for i, e in ipairs(entries) do
-    table.insert(rows, {
-      type = "project", id = "p:" .. e.slug, slug = e.slug, key = i <= 9 and i or nil,
-      label = self:_label(e.desktop, e.slug),
-      where = e.desktop and ("desktop " .. e.desktop) or (e.win and "open" or "not open"),
-      running = e.running, count = #e.items,
-    })
-    itemRows(e.items)
+  local function where(e)
+    return e.desktop and ("desktop " .. e.desktop) or (e.win and "open" or "not open")
   end
+  local slots = call(self.config.slots)
+  self._slots = type(slots) == "table" and slots or {}
+  local onSlot, key = {}, 0
+  for i, slot in ipairs(self._slots) do
+    local e
+    for _, entry in ipairs(entries) do
+      if entry.slug == slot.slug then e = entry end
+    end
+    local name = slot.name or ("Project " .. i)
+    local loc = "nothing open"
+    if e then
+      onSlot[e.slug] = true
+      loc = (self:projectName(e.slug) ~= name and (self:projectName(e.slug) .. " · ") or "") .. where(e)
+    end
+    key = i
+    table.insert(rows, {
+      type = "project", id = "s:" .. i, slug = name, key = i <= 9 and i or nil, label = slot.label,
+      where = loc, running = e and e.running or false, count = e and #e.items or 0,
+    })
+    if e then itemRows(e.items) end
+  end
+  local open = 0
+  for _, e in ipairs(entries) do
+    if e.win then open = open + 1 end
+    if not onSlot[e.slug] and e.win then
+      key = key + 1
+      table.insert(rows, {
+        type = "project", id = "p:" .. e.slug, slug = self:projectName(e.slug), key = key <= 9 and key or nil,
+        label = self:_label(e.desktop, e.slug), where = where(e), running = e.running, count = #e.items,
+      })
+      itemRows(e.items)
+    elseif not onSlot[e.slug] then
+      for _, it in ipairs(e.items) do table.insert(orphans, it) end
+    end
+  end
+  orphans = self:_sortedItems(orphans)
   if #orphans > 0 then
-    table.insert(rows, { type = "project", id = "p:", slug = "Other sessions", where = "", count = #orphans })
+    table.insert(rows, { type = "project", id = "other", slug = "Other sessions", where = "", count = #orphans })
     itemRows(orphans)
   end
   local live, total = self:count()
@@ -353,7 +375,7 @@ function obj:_model()
   if not self.ws or self.ws:status() ~= "open" then
     table.insert(notes, "⚠ not connected to Super Terminal at " .. self.config.url)
   end
-  return { rows = rows, notes = notes, summary = live .. " waiting · " .. #entries .. " projects" }
+  return { rows = rows, notes = notes, summary = live .. " waiting · " .. open .. " open" }
 end
 
 function obj:_render()
@@ -393,7 +415,7 @@ function obj:toggleOverlay()
 end
 
 function obj:jumpToProject(slug, after)
-  if type(slug) ~= "string" or slug == "" then return end
+  if type(slug) ~= "string" then return end
   local loc = self:locate(slug)
   local delay = 0.05
   if loc.desktop and self.config.go then
@@ -402,27 +424,22 @@ function obj:jumpToProject(slug, after)
   end
   hs.timer.doAfter(delay, function()
     local win = loc.win or self:_windowFor(slug)
-    if win then
-      win:focus()
-      if after then hs.timer.doAfter(0.05, after) end
+    if not win then
+      hs.alert.show(self:projectName(slug) .. " isn't open in a window")
       return
     end
-    local target = self:_anyWindow()
-    if target then target:focus() else hs.application.launchOrFocusByBundleID(self.config.bundleID) end
-    hs.timer.doAfter(target and 0.3 or 2, function()
-      self:publish("ui/open", { project = slug })
-      if after then hs.timer.doAfter(1, after) end
-    end)
+    win:focus()
+    if after then hs.timer.doAfter(0.05, after) end
   end)
 end
 
 function obj:jumpToItem(item)
   if not item then return end
   local o = item.origin or {}
-  local function focusTerminal()
+  if not o.project then return end
+  self:jumpToProject(o.project, function()
     if o.terminal then self:publish("ui/focus", { terminal = o.terminal, connection = o.connection }) end
-  end
-  if o.project then self:jumpToProject(o.project, focusTerminal) else focusTerminal() end
+  end)
 end
 
 function obj:_flushNotifications()
@@ -435,7 +452,7 @@ function obj:_flushNotifications()
     local slug = (it.origin or {}).project
     local desktop = slug and self:locate(slug).desktop
     local label = self:_label(desktop, slug)
-    local name = slug or whereText(it)
+    local name = slug and self:projectName(slug) or whereText(it)
     hs.notify.new(function() self:jumpToItem(self.items[it.id] or it) end, {
       title = (label and (label .. " · ") or "") .. name .. " — Claude " .. (KIND_TEXT[it.data.kind] or "needs you"),
       subTitle = it.data.title or "",
@@ -446,7 +463,8 @@ function obj:_flushNotifications()
   else
     local lines = {}
     for _, it in ipairs(batch) do
-      table.insert(lines, ((it.origin or {}).project or whereText(it)) .. ": " .. (KIND_TEXT[it.data.kind] or "needs you"))
+      local slug = (it.origin or {}).project
+      table.insert(lines, (slug and self:projectName(slug) or whereText(it)) .. ": " .. (KIND_TEXT[it.data.kind] or "needs you"))
     end
     hs.notify.new(function() self:showOverlay() end, {
       title = #batch .. " sessions need you",
@@ -475,7 +493,7 @@ function obj:menuItems()
       })
     end
   end
-  for _, e in ipairs(entries) do add(e.items, e.slug) end
+  for _, e in ipairs(entries) do add(e.items, self:projectName(e.slug)) end
   add(orphans, "other")
   table.insert(out, { title = "Super Terminal projects…    ⌥⌥", fn = function() self:showOverlay() end })
   table.insert(out, { title = "-" })
@@ -531,9 +549,11 @@ function obj:_createOverlay()
       self:hideOverlay(false)
       if b.kind == "item" then
         self:jumpToItem(self.items[b.id])
-      elseif type(b.id) == "string" then
-        local slug = b.id:gsub("^p:", "")
-        self:jumpToProject(slug, nil)
+      elseif type(b.id) == "string" and b.id:sub(1, 2) == "p:" then
+        self:jumpToProject(b.id:sub(3), nil)
+      elseif type(b.id) == "string" and b.id:sub(1, 2) == "s:" then
+        local slot = (self._slots or {})[tonumber(b.id:sub(3))]
+        if slot then call(slot.go) end
       end
     elseif b.action == "height" and b.height then
       self.overlay:frame(self:_overlayFrame(math.min(math.ceil(b.height) + 2, hs.screen.mainScreen():frame().h * 0.8)))
@@ -589,7 +609,7 @@ function obj:start(config)
 
   self.wake = hs.caffeinate.watcher.new(function(ev)
     if ev == hs.caffeinate.watcher.systemDidWake or ev == hs.caffeinate.watcher.screensDidUnlock then
-      if not self:_request("bus", "post:reconnect-all", nil) then self:_connect() end
+      if not (self.ws and self.ws:status() == "open") then self:_connect() end
       hs.timer.doAfter(3, function() self:resync() end)
       hs.timer.doAfter(12, function() self:resync() end)
     end
@@ -605,7 +625,7 @@ end
 
 function obj:stop()
   self.stopped = true
-  for _, key in ipairs({ "tap", "tapGuard", "wake", "poll", "reconnectTimer", "notifyTimer", "projectTimer" }) do
+  for _, key in ipairs({ "tap", "tapGuard", "wake", "poll", "reconnectTimer", "notifyTimer" }) do
     if self[key] then pcall(function() self[key]:stop() end) end
     self[key] = nil
   end

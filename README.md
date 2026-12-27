@@ -111,17 +111,21 @@ super-terminal-headless publish ci/deploy -k staging --clear
 | `POST /bus/publish` | `{topic, key?, data, retain?, clear?, ttl?, pid?, terminal?}` |
 | `GET /bus/items?topic=agent/%23` | current items (`*` one level, `#` the rest) |
 | `POST /bus/hook/claude` | Claude Code hook payload |
-| `POST /bus/reconnect` | retry remote connections now |
+| `POST /bus/hook/agent` | any agent: `{agent, session, event: needs\|clear\|end, kind?, detail?, prompt?, title?, cwd?}` |
 
-WebSocket namespace `bus`: `get:items`, then `bus-change` broadcasts; `post:publish`.
+WebSocket namespace `bus`: `get:items`, then `bus-change` broadcasts; `post:publish`. Clients
+should only rely on the [bus protocol](docs/bus-protocol.md), so either side can be replaced.
 
-**Claude Code:** `super-terminal-headless install-claude-hooks`. Each session that needs you
-(approval, question, plan, done, error) becomes an item under `agent/claude` and gets a 🔔
-badge on its terminal.
+**Agents:** each session that needs you (approval, question, plan, done, error) becomes an item
+under `agent/<agent>` and gets a 🔔 badge on its terminal.
+- Claude Code: `super-terminal-headless install-claude-hooks`.
+- Other agents or scripts: post to `/bus/hook/agent`; `prompt` becomes the session's title, and
+  `kind` is `permission`, `question`, `plan`, `done`, `idle`, `error` or `notice`.
 
 **Hammerspoon:** [SuperTerminal.spoon](integrations/hammerspoon/README.md): ⌥⌥ overlay of all projects and waiting sessions.
 
-**Sinks:** run a command per change (JSON on stdin):
+**Sinks** (optional, for scripts that can't keep a WebSocket open): run a command per change.
+Configure in `~/.config/super-terminal/config` and restart Super Terminal:
 
 ```yaml
 bus:
@@ -129,7 +133,11 @@ bus:
     - command: ~/notify.sh
       topics: ["agent/#"]   # default: all
       when: new             # new | changed | all
+      timeoutMs: 5000
 ```
+
+The command gets the change as JSON on stdin (`{op: "set"|"clear", item}` or `{op: "event", event}`)
+and `BUS_OP`, `BUS_TOPIC`, `BUS_KEY`, `BUS_ID`, `BUS_STATE` in its environment.
 
 ## Development
 

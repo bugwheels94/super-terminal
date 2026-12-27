@@ -4,7 +4,7 @@
 //! ```yaml
 //! bus:
 //!   sinks:
-//!     - command: ~/.config/super-terminal/sinks/hammerspoon.sh
+//!     - command: ~/notify.sh
 //!       topics: ["agent/#"]   # default: everything
 //!       when: new              # new (default) | changed | all
 //!       timeoutMs: 5000

@@ -113,7 +113,7 @@ async fn main() -> Result<()> {
             std::process::exit(super_terminal::bus::cli::install_claude_hooks(uninstall))
         }
         Some(Command::HookCommand) => {
-            println!("{}", super_terminal::bus::claude::hook_command());
+            println!("{}", super_terminal::bus::agent::claude::hook_command());
             return Ok(());
         }
         None => {}

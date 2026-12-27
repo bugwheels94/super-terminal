@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use super::claude;
+use super::agent::claude;
 use crate::remote::http::{host_for_url, parse_http_url};
 
 pub struct PublishArgs {
