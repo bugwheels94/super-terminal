@@ -1,4 +1,4 @@
-import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useState } from "react";
+import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import "xterm/css/xterm.css";
 import { createContext } from "react";
 import { getTerminalQueryKey, setTerminalMinimized, Terminal, useGetTerminals } from "../../services/terminals";
@@ -390,7 +390,14 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
   const minimizedItems = (items || []).filter((item) => item.minimized);
   const layout = getGridLayout((items?.length ?? 0) - minimizedItems.length);
   let shown = 0;
-  const restoreAll = () => minimizedItems.forEach((item) => !item.pending && item.restore());
+  // Stable: the context menu re-adds its items whenever this changes, which re-renders
+  // this page; a new function each render would loop.
+  const minimizedRef = useRef(minimizedItems);
+  minimizedRef.current = minimizedItems;
+  const restoreAll = useCallback(
+    () => minimizedRef.current.forEach((item) => !item.pending && item.restore()),
+    [],
+  );
 
   if (!projectId) return null;
   return (
