@@ -1,0 +1,53 @@
+.autocomplete {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+}
+.autocomplete > input {
+	width: 100%;
+	box-sizing: border-box;
+}
+.autocomplete-menu {
+	position: absolute;
+	top: calc(100% + 2px);
+	left: 0;
+	right: 0;
+	z-index: 10;
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	max-height: 220px;
+	overflow-y: auto;
+	border: 1px solid #e0e0e0;
+	border-radius: 6px;
+	background: #fff;
+	box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+	font-weight: normal;
+}
+.autocomplete-menu.hidden {
+	display: none;
+}
+.autocomplete-menu li {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 6px 10px;
+	font-size: 13px;
+	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+}
+.autocomplete-menu li.highlighted {
+	background: #e6f0ff;
+}
+.autocomplete-value {
+	font-family: Menlo, Consolas, monospace;
+	font-size: 12px;
+	color: #222;
+}
+.autocomplete-description {
+	color: #888;
+	font-size: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}

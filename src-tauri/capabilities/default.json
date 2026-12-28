@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities for Super Terminal",
+  "windows": [
+    "*"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

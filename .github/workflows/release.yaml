@@ -1,0 +1,355 @@
+name: Release
+on:
+  push:
+    branches:
+      - master
+      - next
+      - alpha
+      - next-major
+      - beta
+      - '*.x'
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  semantic-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      new_release_published: ${{ steps.release.outputs.new_release_published }}
+      new_release_version: ${{ steps.release.outputs.new_release_version }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - run: npm install -g semantic-release @semantic-release/github @semantic-release/npm @semantic-release/exec
+      - name: Run semantic-release
+        id: release
+        run: semantic-release
+        env:
+          HUSKY: 0
+          NPM_TOKEN: ${{ secrets.SEMANTIC_RELEASE_BOT_NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The desktop app, and on macOS and Windows the headless server too: it reuses the
+  # app's compiled dependencies and libghostty-vt, so it costs a minute instead of a job.
+  build-tauri:
+    name: tauri-${{ matrix.artifact }}
+    needs: semantic-release
+    if: needs.semantic-release.outputs.new_release_published == 'true'
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            artifact: mac-arm64
+            headless: true
+          - platform: ubuntu-latest
+            target: ''
+            artifact: ubuntu
+            headless: false
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: windows
+            headless: true
+    runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.semantic-release.outputs.tag_name }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          # No lockfile in the repository (see .gitignore): key the download cache on package.json.
+          cache: npm
+          cache-dependency-path: package.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # Compiled dependencies and libghostty-vt (a workspace crate, built into its
+      # OUT_DIR) from the last release.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+      # libghostty-vt, the server's terminal emulator, builds with Zig (the version
+      # crates/ghostty-vt-sys/build.rs names). Not used on Windows yet.
+      - uses: mlugg/setup-zig@v2
+        if: runner.os != 'Windows'
+        with:
+          version: 0.17.1
+      - name: Install system dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
+      - name: Check libghostty-vt versions match (UI and server)
+        run: node scripts/check-ghostty-versions.mjs
+      - name: Set version
+        shell: bash
+        run: |
+          npm --no-git-tag-version version "$VERSION"
+          sed -i.bak 's/^version = ".*" # x-release-please-version/version = "'"$VERSION"'" # x-release-please-version/' crates/super-terminal/Cargo.toml
+      # MSI versions are numeric (major.minor.patch.build), so a pre-release such as
+      # 4.0.0-beta.1 gets the MSI version 4.0.0.1.
+      - name: Set MSI version (Windows pre-releases)
+        if: runner.os == 'Windows' && contains(env.VERSION, '-')
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const [, base, build] = process.env.VERSION.match(/^(\d+\.\d+\.\d+)-.*?(\d+)$/);
+            const path = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(path, "utf8"));
+            conf.bundle.windows = { ...conf.bundle.windows, wix: { ...conf.bundle.windows?.wix, version: `${base}.${build}` } };
+            fs.writeFileSync(path, JSON.stringify(conf, null, 2) + "\n");
+            console.log(`MSI version ${base}.${build}`);
+          '
+      # Sign with a fixed self-signed certificate when one is configured. macOS keeps
+      # permissions given to the app (Accessibility, Input Monitoring, ...) across
+      # updates signed by the same certificate; ad-hoc signed builds lose them on every
+      # update. Without the secrets, builds stay ad-hoc signed.
+      - name: Import signing certificate (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ]; then
+            echo "No MACOS_CERTIFICATE secret: the app is ad-hoc signed"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(.*\)".*/\1/p' | head -n 1)
+          [ -n "$IDENTITY" ] || { echo "No code signing identity in MACOS_CERTIFICATE"; exit 1; }
+          echo "Signing as: $IDENTITY"
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.semantic-release.outputs.tag_name }}
+          releaseName: Super Terminal ${{ needs.semantic-release.outputs.new_release_version }}
+          args: ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+      # The app build left the UI in dist/, which the server embeds.
+      - name: Build headless binary
+        if: matrix.headless
+        run: cargo build --release --target ${{ matrix.target }} -p super-terminal
+      - name: Package headless binary (macOS)
+        if: matrix.headless && runner.os != 'Windows'
+        run: |
+          mkdir -p dist-headless
+          cp target/${{ matrix.target }}/release/super-terminal dist-headless/super-terminal-headless
+          cd dist-headless && tar czf ../super-terminal-headless-${{ matrix.target }}.tar.gz super-terminal-headless
+      - name: Package headless binary (Windows)
+        if: matrix.headless && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-headless
+          Copy-Item "target/${{ matrix.target }}/release/super-terminal.exe" "dist-headless/super-terminal-headless.exe"
+          Compress-Archive -Path "dist-headless/super-terminal-headless.exe" -DestinationPath "super-terminal-headless-${{ matrix.target }}.zip"
+      - name: Upload headless binary to release
+        if: matrix.headless
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ needs.semantic-release.outputs.tag_name }} super-terminal-headless-* --clobber
+
+  # The Linux headless servers (static musl builds; the Linux app is a glibc build).
+  build-headless:
+    name: headless-${{ matrix.artifact }}
+    needs: semantic-release
+    if: needs.semantic-release.outputs.new_release_published == 'true'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            artifact: linux-x64
+          - platform: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            artifact: linux-arm64
+    runs-on: ${{ matrix.platform }}
+    env:
+      VERSION: ${{ needs.semantic-release.outputs.new_release_version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.semantic-release.outputs.tag_name }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          # No lockfile in the repository (see .gitignore): key the download cache on package.json.
+          cache: npm
+          cache-dependency-path: package.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build UI
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm run build
+      - name: Set Cargo version
+        run: |
+          sed -i.bak 's/^version = ".*" # x-release-please-version/version = "'"$VERSION"'" # x-release-please-version/' crates/super-terminal/Cargo.toml
+      - name: Build headless binary
+        run: cargo build --release --target ${{ matrix.target }} -p super-terminal
+      - name: Package binary
+        run: |
+          mkdir -p dist-headless
+          cp target/${{ matrix.target }}/release/super-terminal dist-headless/super-terminal-headless
+          cd dist-headless && tar czf ../super-terminal-headless-${{ matrix.target }}.tar.gz super-terminal-headless
+      - name: Upload headless binary to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ needs.semantic-release.outputs.tag_name }} super-terminal-headless-* --clobber
+      # Downloaded by install.sh --hammerspoon. Platform-independent, so built once.
+      - name: Upload Hammerspoon spoons to release
+        if: matrix.artifact == 'linux-x64'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar czf super-terminal-hammerspoon.tar.gz -C integrations/hammerspoon SuperTerminal.spoon ProjectDesktops.spoon
+          gh release upload ${{ needs.semantic-release.outputs.tag_name }} super-terminal-hammerspoon.tar.gz --clobber
+
+  update-homebrew:
+    name: update-homebrew
+    needs: [semantic-release, build-tauri, build-headless]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download release assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download ${{ needs.semantic-release.outputs.tag_name }} \
+            --repo bugwheels94/super-terminal \
+            --pattern "super-terminal-headless-*.tar.gz" \
+            --pattern "*.dmg" \
+            --dir assets
+      - name: Generate formulae and cask
+        run: |
+          VERSION=${{ needs.semantic-release.outputs.new_release_version }}
+          TAG=${{ needs.semantic-release.outputs.tag_name }}
+
+          HEADLESS_MAC_ARM64_SHA=$(shasum -a 256 assets/super-terminal-headless-aarch64-apple-darwin.tar.gz | awk '{print $1}')
+          HEADLESS_LINUX_SHA=$(shasum -a 256 assets/super-terminal-headless-x86_64-unknown-linux-musl.tar.gz | awk '{print $1}')
+          HEADLESS_LINUX_ARM64_SHA=$(shasum -a 256 assets/super-terminal-headless-aarch64-unknown-linux-musl.tar.gz | awk '{print $1}')
+
+          DMG_FILE=$(ls assets/*.dmg | head -1)
+          DMG_SHA=$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')
+          DMG_NAME=$(basename "$DMG_FILE")
+
+          mkdir -p output/Formula output/Casks
+
+          cat > output/Formula/super-terminal-headless.rb << EOF
+          class SuperTerminalHeadless < Formula
+            desc "Headless terminal management server with PTY, WebSocket, and SQLite"
+            homepage "https://github.com/bugwheels94/super-terminal"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/super-terminal-headless-aarch64-apple-darwin.tar.gz"
+                sha256 "${HEADLESS_MAC_ARM64_SHA}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.intel?
+                url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/super-terminal-headless-x86_64-unknown-linux-musl.tar.gz"
+                sha256 "${HEADLESS_LINUX_SHA}"
+              end
+              if Hardware::CPU.arm?
+                url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/super-terminal-headless-aarch64-unknown-linux-musl.tar.gz"
+                sha256 "${HEADLESS_LINUX_ARM64_SHA}"
+              end
+            end
+
+            def install
+              bin.install "super-terminal-headless"
+            end
+
+            def caveats
+              <<~CAVEATS
+                To let Claude Code sessions report to Super Terminal's message bus, run:
+                  curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --no-binary --claude-hooks
+              CAVEATS
+            end
+
+            service do
+              run [opt_bin/"super-terminal-headless"]
+              keep_alive true
+              working_dir var
+              log_path var/"log/super-terminal-headless.log"
+              error_log_path var/"log/super-terminal-headless.log"
+            end
+
+            test do
+              assert_match "super-terminal", shell_output("#{bin}/super-terminal-headless --help")
+            end
+          end
+          EOF
+
+          cat > output/Casks/super-terminal.rb << EOF
+          cask "super-terminal" do
+            version "${VERSION}"
+            sha256 "${DMG_SHA}"
+
+            url "https://github.com/bugwheels94/super-terminal/releases/download/${TAG}/${DMG_NAME}"
+            name "Super Terminal"
+            desc "Terminal management desktop app"
+            homepage "https://github.com/bugwheels94/super-terminal"
+
+            app "Super Terminal.app"
+
+            caveats <<~CAVEATS
+              To add the Claude Code hook and set up Hammerspoon (overlay, project desktops
+              and their shortcuts), run:
+                curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --no-binary --claude-hooks --hammerspoon
+            CAVEATS
+          end
+          EOF
+      - name: Push to tap
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          git clone https://x-access-token:${PAT_TOKEN}@github.com/bugwheels94/homebrew-super-terminal.git tap
+          mkdir -p tap/Formula tap/Casks
+          cp output/Formula/super-terminal-headless.rb tap/Formula/super-terminal-headless.rb
+          cp output/Casks/super-terminal.rb tap/Casks/super-terminal.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/ Casks/
+          git commit -m "Update to ${{ needs.semantic-release.outputs.new_release_version }}"
+          git push

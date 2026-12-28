@@ -1,0 +1,20 @@
+{
+  "name": "ghostty-web",
+  "version": "0.4.0-f027daf",
+  "description": "ghostty-web built from coder/ghostty-web@f027daf0840c4907efc66495dac9cc87b0ac159e with libghostty-vt 1.1.0 (see README.md)",
+  "license": "MIT",
+  "type": "module",
+  "module": "./dist/ghostty-web.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/ghostty-web.js"
+    },
+    "./ghostty-vt.wasm": "./ghostty-vt.wasm"
+  },
+  "ghostty": {
+    "libghosttyVt": "1.1.0",
+    "wasmSha256": "88a0576be140e0e2202b8308973f72dc4a218a0802f3223593fadcb816a2101b"
+  }
+}

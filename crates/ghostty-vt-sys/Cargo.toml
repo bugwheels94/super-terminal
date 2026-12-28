@@ -1,0 +1,11 @@
+[package]
+name = "ghostty-vt-sys"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Builds libghostty-vt (Ghostty's terminal emulator as a C library) and declares the parts of its C API super-terminal uses"
+links = "ghostty-vt"
+build = "build.rs"
+
+[build-dependencies]
+sha2 = "0.10"

@@ -1,0 +1,139 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --fg: #e8ebf0; --muted: #8b93a1; --dim: #5b6270; --line: rgba(255,255,255,.07);
+    --needs: #ff4d4d; --done: #3ccf6e; --question: #4a9eff; --error: #c35cff; --accent: #de9b35;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; overflow: hidden; color: var(--fg);
+    font: 13px/1.35 -apple-system, system-ui, sans-serif; -webkit-user-select: none; cursor: default; }
+  #panel { padding: 10px 12px 8px; background: rgba(9,11,15,.9); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 12px; text-shadow: 0 1px 1px rgba(0,0,0,.6); }
+  header { display: flex; align-items: center; gap: 10px; padding: 0 2px 8px; border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 800; letter-spacing: .22em; font-size: 11px; color: var(--accent); }
+  .summary { font: 11px var(--mono); color: var(--muted); }
+  .spacer { flex: 1; }
+  .hint { font-size: 11px; color: var(--dim); }
+  .row { display: grid; align-items: center; gap: 0 10px; border-radius: 5px; padding: 6px 6px 6px 0; }
+  .row:hover, .row.sel { background: rgba(255,255,255,.06); }
+  .row.sel { box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+  .project { grid-template-columns: 4px 22px minmax(0,1fr) 170px 120px; margin-top: 4px; }
+  .project .bar { align-self: stretch; border-radius: 2px; background: transparent; }
+  .project.waiting .bar { background: var(--needs); animation: pulse 1.1s ease-in-out infinite; }
+  .project .name { font-weight: 650; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .project .label { color: var(--muted); font-weight: 400; margin-right: 6px; }
+  .project.idle .name { color: var(--muted); font-weight: 500; }
+  .project .loc { font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .project .state { font: 700 11px var(--mono); letter-spacing: .04em; text-align: right; white-space: nowrap; color: var(--dim); }
+  .project.waiting .state { color: var(--needs); }
+  .project.running .state { color: var(--done); }
+  .item { grid-template-columns: 4px 22px 104px minmax(0,1fr) 150px 56px; padding-left: 0; }
+  .item .bar { align-self: stretch; border-radius: 2px; margin-left: 14px; width: 3px; background: var(--needs); }
+  .k-done .bar { background: var(--done); } .k-question .bar, .k-plan .bar { background: var(--question); }
+  .k-error .bar { background: var(--error); } .k-idle .bar { background: var(--accent); }
+  .kind { font: 700 11px var(--mono); letter-spacing: .04em; white-space: nowrap; color: var(--needs); }
+  .k-done .kind { color: var(--done); } .k-question .kind, .k-plan .kind { color: var(--question); }
+  .k-error .kind { color: var(--error); } .k-idle .kind { color: var(--accent); }
+  .task { min-width: 0; }
+  .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .sub { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .where { font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .age { font: 11.5px var(--mono); color: var(--muted); text-align: right; }
+  .stale { opacity: .5; }
+  .key { font: 12px var(--mono); color: var(--dim); text-align: center; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .empty { padding: 24px 4px 16px; color: var(--muted); text-align: center; font-size: 14px; }
+  footer { padding: 8px 2px 0; font-size: 11px; color: var(--dim); display: flex; gap: 14px; }
+  footer:empty { display: none; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <header>
+    <span class="brand">SUPER TERMINAL</span>
+    <span class="summary" id="summary"></span>
+    <span class="spacer"></span>
+    <span class="hint">1–9 project · ↑↓ ⏎ · esc / ⌥⌥ close</span>
+  </header>
+  <div id="rows"></div>
+  <footer id="foot"></footer>
+</div>
+<script>
+  const LABELS = { permission: "APPROVE", question: "QUESTION", plan: "PLAN", done: "DONE", idle: "WAITING", error: "ERROR", notice: "NOTICE" };
+  let rows = [], sel = 0, notes = [], summary = "";
+  const send = (msg) => { try { webkit.messageHandlers.superterminal.postMessage(msg); } catch (e) {} };
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const age = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}`;
+
+  function draw() {
+    const el = document.getElementById("rows");
+    document.getElementById("summary").textContent = summary;
+    if (!rows.length) {
+      el.innerHTML = `<div class="empty">No Super Terminal projects yet</div>`;
+    } else {
+      el.innerHTML = rows.map((r, i) => {
+        const cls = `row ${i === sel ? "sel" : ""}`;
+        if (r.type === "project") {
+          const state = r.count ? `${r.count} WAITING` : r.running ? "RUNNING" : "";
+          return `<div class="${cls} project ${r.count ? "waiting" : r.running ? "running" : "idle"}" data-i="${i}">
+            <span class="bar"></span>
+            <span class="key">${r.key || ""}</span>
+            <span class="name">${r.label ? `<span class="label">${esc(r.label)}</span>` : ""}${esc(r.slug)}</span>
+            <span class="loc">${esc(r.where)}</span>
+            <span class="state">${state}</span>
+          </div>`;
+        }
+        return `<div class="${cls} item k-${esc(r.kind)} ${r.stale ? "stale" : ""}" data-i="${i}">
+          <span class="bar"></span>
+          <span></span>
+          <span class="kind">${esc(LABELS[r.kind] || "NEEDS YOU")}</span>
+          <span class="task"><span class="title">${esc(r.title)}</span><span class="sub">${esc(r.detail)}</span></span>
+          <span class="where">${r.stale ? "🔌 " : ""}${esc(r.where)}</span>
+          <span class="age">${age(r.age || 0)}</span>
+        </div>`;
+      }).join("");
+    }
+    document.getElementById("foot").innerHTML = notes.map((n) => `<span>${esc(n)}</span>`).join("");
+    el.querySelectorAll(".row").forEach((row) => row.addEventListener("click", () => jump(+row.dataset.i)));
+    send({ action: "height", height: document.getElementById("panel").getBoundingClientRect().height });
+  }
+
+  function jump(i) {
+    const r = rows[i];
+    if (r) send({ action: "jump", kind: r.type, id: r.id });
+  }
+
+  window.render = (model) => {
+    const selectedId = rows[sel] && rows[sel].id;
+    rows = model.rows || [];
+    notes = model.notes || [];
+    summary = model.summary || "";
+    const keep = rows.findIndex((r) => r.id === selectedId);
+    sel = keep >= 0 ? keep : Math.max(0, rows.findIndex((r) => r.type === "item"));
+    draw();
+  };
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") return send({ action: "close" });
+    if (/^[1-9]$/.test(e.key)) {
+      const i = rows.findIndex((r) => r.type === "project" && r.key === +e.key);
+      if (i < 0) return;
+      const next = rows[i + 1];
+      return jump(next && next.type === "item" ? i + 1 : i);
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!rows.length) return;
+      sel = (sel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
+      draw();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter") jump(sel);
+  });
+</script>
+</body>
+</html>

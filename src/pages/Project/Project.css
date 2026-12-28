@@ -1,0 +1,129 @@
+.radial_label {
+	position: absolute;
+	cursor: pointer;
+	padding: 0px;
+	font-size: 3rem;
+	width: 50px;
+	height: 50px;
+	z-index: 10000;
+	border-radius: 50%;
+	border: 1px solid rgb(204, 204, 204);
+	background: rgb(239, 239, 239);
+	text-align: center;
+	line-height: 50px;
+	display: inline-block;
+}
+
+.list-items {
+	user-select: none;
+	width: auto;
+	padding: 0.3rem;
+	position: absolute;
+	background-color: rgba(255, 255, 255);
+	border-radius: 10px;
+	z-index: 10000;
+	box-shadow: 0px 0px 11px 0px rgba(0, 0, 0, 0.34);
+}
+.list-items:focus {
+	outline: none;
+}
+.list-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: 3rem;
+	padding: 0 1rem;
+	cursor: pointer;
+	white-space: nowrap;
+	border-radius: 10px;
+	color: #000;
+}
+body {
+	overflow: hidden;
+	margin: 0;
+}
+.terminal-page {
+	display: flex;
+	flex-direction: column;
+	width: 100vw;
+	height: 100vh;
+}
+.terminal-grid {
+	display: grid;
+	flex: 1;
+	min-height: 0;
+}
+.terminal-grid-empty {
+	grid-column: 1 / -1;
+	grid-row: 1 / -1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: #777;
+	font-size: 13px;
+}
+/* Minimized terminals: one chip each, click to restore. */
+.terminal-dock {
+	display: flex;
+	gap: 4px;
+	padding: 3px 4px;
+	background: #e0e0e0;
+	border-top: 1px solid #c0c0c0;
+	overflow-x: auto;
+	flex-shrink: 0;
+}
+.terminal-dock-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 260px;
+	flex-shrink: 0;
+	padding: 1px 8px;
+	font-size: 12px;
+	line-height: 18px;
+	border: 1px solid #c0c0c0;
+	border-radius: 4px;
+	background: #f7f7f7;
+	color: #000;
+	cursor: pointer;
+}
+.terminal-dock-chip:hover {
+	background: #fff;
+}
+.terminal-dock-chip .terminal-connection-badge {
+	margin-right: 0;
+}
+.terminal-dock-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.terminal-dock-chip--pending {
+	opacity: 0.7;
+}
+.list-item:hover {
+	background-color: #efefef;
+}
+.list-item-heading {
+	font-size: 1.2rem;
+	margin: 0.5rem 0;
+	position: relative;
+}
+.list-item-heading > strong {
+	background-color: #fff;
+	padding: 0 1rem;
+	margin-left: 1rem;
+}
+.list-item-heading::before {
+	position: absolute;
+	height: 1px;
+	top: 50%;
+	background-color: rgba(0, 0, 0, 0.24);
+	content: '';
+	width: 100%;
+	z-index: -1;
+	left: 0;
+}
+.autocomplete {
+	width: 100%;
+}

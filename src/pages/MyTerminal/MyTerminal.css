@@ -1,0 +1,169 @@
+.terminal-panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+	overflow: hidden;
+	border: solid 1px #c0c0c0;
+	background: #f7f7f7;
+}
+.terminal-title-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 2px 8px;
+	background: #e0e0e0;
+	font-size: 13px;
+	user-select: none;
+	flex-shrink: 0;
+}
+.terminal-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.terminal-actions {
+	display: flex;
+	gap: 4px;
+}
+.terminal-actions button {
+	background: none;
+	border: none;
+	cursor: pointer;
+	padding: 2px 4px;
+	font-size: 14px;
+	display: inline-flex;
+	align-items: center;
+}
+.terminal-actions button:hover {
+	background: #ccc;
+	border-radius: 3px;
+}
+.terminal-body {
+	flex: 1;
+	overflow: hidden;
+	position: relative;
+}
+.command-flash {
+	position: absolute;
+	left: 0;
+	right: 0;
+	background: #5b6b7a;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.2s;
+	z-index: 1;
+}
+.command-flash.visible {
+	opacity: 0.45;
+}
+.searchBar {
+	position: absolute;
+	display: flex;
+	min-width: 150px;
+	padding: 3px;
+	top: 0;
+	right: 0;
+	z-index: 100;
+	border: solid 1px #efefef;
+	background-color: #efefef;
+}
+.searchBar > input {
+	flex-grow: 1;
+	border: solid 1px #dedede;
+	outline: none;
+}
+.searchBar > button {
+	outline: none;
+	border: none;
+	border-top: none;
+	background: none;
+	display: inline-flex;
+	align-items: center;
+	padding: 1px;
+	border-bottom: none;
+	border-radius: 0px;
+}
+.searchBar > button:last-child {
+	margin-left: 4px;
+}
+.terminal-panel {
+	position: relative;
+}
+.terminal-connection-badge {
+	display: inline-block;
+	margin-right: 6px;
+	padding: 0 6px;
+	border-radius: 8px;
+	font-size: 11px;
+	line-height: 16px;
+	background: #c7d2fe;
+	color: #1e3a8a;
+}
+.terminal-connection-badge--connecting,
+.terminal-connection-badge--closed {
+	background: #fde68a;
+	color: #78350f;
+}
+.terminal-offline-overlay {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 22px;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.45);
+	color: #fff;
+	font-size: 13px;
+	z-index: 50;
+	pointer-events: none;
+	flex-direction: column;
+	gap: 10px;
+}
+.terminal-offline-overlay button {
+	pointer-events: auto;
+	padding: 4px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.5);
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.12);
+	color: #fff;
+	font-size: 12px;
+	cursor: pointer;
+}
+.terminal-offline-overlay button:hover {
+	background: rgba(255, 255, 255, 0.25);
+}
+
+.terminal-drop-overlay {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 22px;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 1rem;
+	text-align: center;
+	background: rgba(29, 153, 243, 0.25);
+	border: 2px dashed #3daee9;
+	color: #fff;
+	font-size: 13px;
+	z-index: 60;
+	pointer-events: none;
+}
+
+.terminal-panel--flash {
+	animation: terminal-flash 1.2s ease-out;
+}
+@keyframes terminal-flash {
+	0%,
+	40% {
+		box-shadow: inset 0 0 0 3px #3b82f6;
+	}
+	100% {
+		box-shadow: inset 0 0 0 0 transparent;
+	}
+}

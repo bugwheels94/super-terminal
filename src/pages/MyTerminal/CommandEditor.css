@@ -1,0 +1,28 @@
+.command-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 0 1rem 1rem;
+	min-width: min(720px, 80vw);
+	box-sizing: border-box;
+}
+.command-editor-input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 8px 10px;
+	font-family: Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.4;
+	border: 1px solid #ccc;
+	border-radius: 6px;
+	outline: none;
+	resize: vertical;
+}
+.command-editor-input:focus {
+	border-color: #1677ff;
+	box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.15);
+}
+.command-editor-hint {
+	font-size: 11px;
+	color: #888;
+}
