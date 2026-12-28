@@ -6,14 +6,16 @@ BINARY_NAME="super-terminal-headless"
 # Override with INSTALL_DIR=...; pin a release with VERSION=v1.2.3.
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
-# Flags (curl ... | sh -s -- --claude-hooks --hammerspoon):
+# Installs the desktop app on macOS (Homebrew cask), and the server, super-terminal-headless,
+# on Linux. Flags (curl ... | sh -s -- --claude-hooks --hammerspoon):
+#   --headless             install the server instead of the desktop app
 #   --claude-hooks         add Super Terminal's hook to ~/.claude/settings.json, so Claude
 #                          Code sessions report to the message bus (backup kept)
 #   --remove-claude-hooks  remove it (remote connections then stop adding it)
 #   --hammerspoon          set up Hammerspoon (macOS): the Super Terminal overlay and project
 #                          desktops (desktops, their shortcuts, ~/.hammerspoon/init.lua)
-#   --no-binary            skip installing super-terminal-headless (e.g. installed with Homebrew)
-INSTALL_BINARY=1
+#   --no-binary            install neither, only what the other flags set up
+INSTALL=""
 HAMMERSPOON=0
 CLAUDE_HOOKS=""
 for arg in "$@"; do
@@ -21,7 +23,8 @@ for arg in "$@"; do
     --claude-hooks) CLAUDE_HOOKS=add ;;
     --remove-claude-hooks) CLAUDE_HOOKS=remove ;;
     --hammerspoon) HAMMERSPOON=1 ;;
-    --no-binary) INSTALL_BINARY=0 ;;
+    --headless) INSTALL=headless ;;
+    --no-binary) INSTALL=none ;;
     *) echo "Unknown option: $arg"; exit 1 ;;
   esac
 done
@@ -72,6 +75,39 @@ download() {
   else
     echo "Error: curl or wget is required"
     exit 1
+  fi
+}
+
+# Homebrew's path, empty without it. It may be missing from PATH in a non-login shell.
+find_brew() {
+  command -v brew && return 0
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$b" ]; then echo "$b"; return 0; fi
+  done
+}
+
+# The desktop app: with Homebrew, else (or for a pinned VERSION) from the release.
+# brew must not read stdin: with curl | sh that is the rest of this script.
+install_app() {
+  for dir in /Applications "$HOME/Applications"; do
+    if [ -d "$dir/Super Terminal.app" ]; then
+      echo "Super Terminal: installed ($dir/Super Terminal.app)"
+      return 0
+    fi
+  done
+  BREW=$(find_brew)
+  if [ -n "$BREW" ] && [ -z "${VERSION:-}" ]; then
+    echo "Installing Super Terminal with Homebrew..."
+    "$BREW" install --cask bugwheels94/super-terminal/super-terminal </dev/null
+    echo "If macOS says the app is damaged: sudo xattr -d com.apple.quarantine \"/Applications/Super Terminal.app\""
+  else
+    echo "Installing Super Terminal $LATEST from GitHub..."
+    download "$RELEASE_URL/Super.Terminal_aarch64.app.tar.gz" "$TMPDIR/app.tar.gz"
+    APPS=/Applications
+    [ -w "$APPS" ] || APPS="$HOME/Applications"
+    mkdir -p "$APPS"
+    tar xzf "$TMPDIR/app.tar.gz" -C "$APPS"
+    echo "Super Terminal installed to $APPS"
   fi
 }
 
@@ -235,13 +271,10 @@ setup_hammerspoon() {
   if [ -d /Applications/Hammerspoon.app ] || [ -d "$HOME/Applications/Hammerspoon.app" ]; then
     echo "Hammerspoon: installed"
   else
-    BREW=$(command -v brew || true)
-    for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-      [ -z "$BREW" ] && [ -x "$b" ] && BREW="$b"
-    done
+    BREW=$(find_brew)
     if [ -n "$BREW" ]; then
       echo "Installing Hammerspoon with Homebrew..."
-      "$BREW" install --cask hammerspoon
+      "$BREW" install --cask hammerspoon </dev/null
     else
       echo "Installing Hammerspoon from GitHub..."
       download "https://api.github.com/repos/Hammerspoon/hammerspoon/releases/latest" "$TMPDIR/hammerspoon.json"
@@ -326,6 +359,12 @@ setup_hammerspoon() {
   echo "It sets the desktop shortcuts and warns if there are too few desktops (add them in Mission Control)."
 }
 
-if [ "$INSTALL_BINARY" = 1 ]; then install_binary; fi
+if [ -z "$INSTALL" ]; then
+  if [ "$OS" = darwin ]; then INSTALL=app; else INSTALL=headless; fi
+fi
+case "$INSTALL" in
+  app) install_app ;;
+  headless) install_binary ;;
+esac
 if [ -n "$CLAUDE_HOOKS" ]; then claude_hooks "$CLAUDE_HOOKS"; fi
 if [ "$HAMMERSPOON" = 1 ]; then setup_hammerspoon; fi

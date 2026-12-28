@@ -71,9 +71,9 @@ latest_tag() {
 # kept for the error message: the login terminal's output is gone once we give up.
 run_installer() {
 	if [ -n "$1" ]; then
-		out=$(echo "$installer" | VERSION="$1" sh 2>&1)
+		out=$(echo "$installer" | VERSION="$1" sh -s -- --headless 2>&1)
 	else
-		out=$(echo "$installer" | sh 2>&1)
+		out=$(echo "$installer" | sh -s -- --headless 2>&1)
 	fi
 	status=$?
 	echo "$out"
@@ -149,7 +149,7 @@ fi
 BIN=""
 if [ "$REINSTALL" = 1 ]; then
 	stage "Reinstalling super-terminal-headless"
-	echo "Running: curl -fsSL $INSTALLER_URL | sh"
+	echo "Running: curl -fsSL $INSTALLER_URL | sh -s -- --headless"
 	installer=$(download "$INSTALLER_URL") || fail "Could not download the installer (curl or wget with internet access is required)"
 	install_latest
 	BIN=$(find_bin) || fail "super-terminal-headless was installed but cannot be found"

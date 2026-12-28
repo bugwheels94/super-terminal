@@ -109,7 +109,7 @@ export const reinstallConnection = (id: number) =>
 
 /** The install command from the README, run on the remote when reinstalling. */
 export const INSTALL_COMMAND =
-  "curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh";
+  "curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --headless";
 
 /** Status messages meaning the remote binary is not this app's build. */
 export const isOutdatedMessage = (message?: string | null) =>

@@ -42,6 +42,7 @@ Available for **macOS** (Apple Silicon), **Linux**, and **Windows**.
 | Method | Command |
 |--------|---------|
 | **Homebrew** (macOS) | `brew install bugwheels94/super-terminal/super-terminal --cask` |
+| **Shell script** (macOS) | `curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh \| sh` |
 | **Direct download** | [Latest Release](https://github.com/bugwheels94/super-terminal/releases/latest) |
 
 <details>
@@ -58,26 +59,27 @@ For remote machines, servers, or running without a GUI.
 
 | Method | Command |
 |--------|---------|
-| **Shell script** | `curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh \| sh` |
+| **Shell script** | `curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh \| sh -s -- --headless` |
 | **Homebrew** | `brew install bugwheels94/super-terminal/super-terminal-headless` |
 | **Direct download** | [Latest Release](https://github.com/bugwheels94/super-terminal/releases/latest) |
 
 ### Extras
 
-`install.sh` also sets up the optional integrations, each behind a flag (add `--no-binary`
-when Super Terminal is already installed, e.g. with Homebrew). Running it again only
-updates what changed.
+`install.sh` also sets up the optional integrations, each behind a flag. Without
+`--headless` or `--no-binary` it also installs the desktop app on macOS (skipped when it is
+already there) and the headless server on Linux.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --no-binary --claude-hooks --hammerspoon
+curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --claude-hooks --hammerspoon
 ```
 
 | Flag | |
 |------|---|
+| `--headless` | Installs the [headless server](#headless-server) instead of the desktop app. |
 | `--claude-hooks` | Adds the [Claude Code hook](#message-bus) to `~/.claude/settings.json` (other hooks kept, backup in `settings.json.super-terminal-backup`). Needs `jq` or `python3`. |
 | `--remove-claude-hooks` | Removes it. Remote connections then stop adding it. |
 | `--hammerspoon` | macOS: installs [Hammerspoon](https://www.hammerspoon.org) and starts [SuperTerminal.spoon](integrations/hammerspoon/README.md) (overlay) and [ProjectDesktops.spoon](integrations/hammerspoon/ProjectDesktops.spoon/README.md) (a desktop per project and role, with their shortcuts) from `~/.hammerspoon/init.lua`. |
-| `--no-binary` | Skips installing `super-terminal-headless`. |
+| `--no-binary` | Installs neither the desktop app nor the headless server. |
 
 ## Usage
 
