@@ -81,7 +81,7 @@
           const state = r.count ? `${r.count} WAITING` : r.running ? "RUNNING" : "";
           return `<div class="${cls} project ${r.count ? "waiting" : r.running ? "running" : "idle"}" data-i="${i}">
             <span class="bar"></span>
-            <span class="key">${r.key || ""}</span>
+            <span class="key">${esc((r.key || "").toUpperCase())}</span>
             <span class="name">${r.label ? `<span class="label">${esc(r.label)}</span>` : ""}${esc(r.slug)}</span>
             <span class="loc">${esc(r.where)}</span>
             <span class="state">${state}</span>
@@ -119,8 +119,8 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") return send({ action: "close" });
-    if (/^[1-9]$/.test(e.key)) {
-      const i = rows.findIndex((r) => r.type === "project" && r.key === +e.key);
+    if (/^[a-z0-9]$/i.test(e.key) && !e.metaKey && !e.ctrlKey) {
+      const i = rows.findIndex((r) => r.type === "project" && r.key === e.key.toLowerCase());
       if (i < 0) return;
       const next = rows[i + 1];
       return jump(next && next.type === "item" ? i + 1 : i);

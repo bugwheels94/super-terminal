@@ -329,7 +329,16 @@ function obj:_model()
   end
   local slots = call(self.config.slots)
   self._slots = type(slots) == "table" and slots or {}
-  local onSlot, key = {}, 0
+  local onSlot, taken, digit = {}, {}, 0
+  local function slotKey(i, slot)
+    if slot.key == nil then return i <= 9 and tostring(i) or nil end
+    return slot.key and tostring(slot.key):lower() or nil
+  end
+  for i, slot in ipairs(self._slots) do taken[slotKey(i, slot) or ""] = true end
+  local function nextDigit()
+    repeat digit = digit + 1 until not taken[tostring(digit)]
+    return digit <= 9 and tostring(digit) or nil
+  end
   for i, slot in ipairs(self._slots) do
     local e
     for _, entry in ipairs(entries) do
@@ -341,9 +350,8 @@ function obj:_model()
       onSlot[e.slug] = true
       loc = (self:projectName(e.slug) ~= name and (self:projectName(e.slug) .. " · ") or "") .. where(e)
     end
-    key = i
     table.insert(rows, {
-      type = "project", id = "s:" .. i, slug = name, key = i <= 9 and i or nil, label = slot.label,
+      type = "project", id = "s:" .. i, slug = name, key = slotKey(i, slot), label = slot.label,
       where = loc, running = e and e.running or false, count = e and #e.items or 0,
     })
     if e then itemRows(e.items) end
@@ -352,9 +360,8 @@ function obj:_model()
   for _, e in ipairs(entries) do
     if e.win then open = open + 1 end
     if not onSlot[e.slug] and e.win then
-      key = key + 1
       table.insert(rows, {
-        type = "project", id = "p:" .. e.slug, slug = self:projectName(e.slug), key = key <= 9 and key or nil,
+        type = "project", id = "p:" .. e.slug, slug = self:projectName(e.slug), key = nextDigit(),
         label = self:_label(e.desktop, e.slug), where = where(e), running = e.running, count = #e.items,
       })
       itemRows(e.items)

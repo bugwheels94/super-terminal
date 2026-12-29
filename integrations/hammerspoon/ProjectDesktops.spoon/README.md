@@ -3,11 +3,12 @@
 A grid of macOS desktops: one row per project, one desktop per role. The default is 5
 projects × Browser, IDE, Terminal = 15 desktops, project 1 on desktops 1–3, project 2 on 4–6, …
 
-- **⌥1–⌥5** go to a project, on the role you last used there (Terminal at first).
+- **⌥1 ⌥2 ⌥3 ⌥Q ⌥W** go to a project, on the role you last used there (Terminal at first).
+  **Project keys…** in the menu bar menu changes the keys: type them in order, like `1 2 3 q w`.
 - **⌃1–⌃3** switch role within the current project.
 - **⌃⌥R** renames the current project. Unnamed projects take the name of a Super Terminal
   window on one of their desktops (home role first).
-- **Move project** in the menu bar menu reorders the projects: it changes which ⌥N key (and
+- **Move project** in the menu bar menu reorders the projects: it changes which ⌥ key (and
   overlay key) goes to a project, its menu position and its label. Windows stay where they are,
   so a project keeps its desktops, name and colour, and the desktops' order in Mission Control
   no longer matches the keys.
@@ -20,9 +21,9 @@ for you (⌃⌥⌘1–0 for desktops 1–10, ⌃⌥⌘⇧1–0 for 11–20), so 
 Mission Control animation. macOS doesn't let Hammerspoon add desktops, so a warning on start
 says how many to add in Mission Control.
 
-With [SuperTerminal.spoon](../README.md) (`superTerminal` option), the overlay's keys 1–n are
-the projects, its rows show their names and colours, and picking one goes to the project
-like ⌥N does.
+With [SuperTerminal.spoon](../README.md) (`superTerminal` option), the overlay uses the
+same keys (without ⌥) for the projects, its rows show their names and colours, and picking one
+goes to the project like its ⌥ key does.
 
 ## Install
 
@@ -54,7 +55,8 @@ spoon.ProjectDesktops:start({
   homeRole = 3,                         -- role a project opens on until you pick another
   colors = { "🔵", "🟢", "🟠", ... },   -- per project
   sounds = { "Glass", "Ping", ... },    -- per project, for the overlay's notifications
-  projectMods = { "alt" },              -- + project number
+  projectMods = { "alt" },              -- + project key
+  projectKeys = { "1", "2", "3", "q", "w", "e", "a", "s", "d" },  -- in order; keys set in the menu win
   roleMods = { "ctrl" },                -- + role number
   rename = { { "ctrl", "alt" }, "r" },  -- false: no rename hotkey
   desktopMods = { { "ctrl", "alt", "cmd" }, { "ctrl", "alt", "cmd", "shift" } },  -- desktops 1–10, 11–20
@@ -68,13 +70,13 @@ spoon.ProjectDesktops:start({
 })
 ```
 
-Up to 20 desktops get shortcuts (two sets of `desktopMods`). Project names, last roles and
-the project order are kept in `hs.settings`.
+Up to 20 desktops get shortcuts (two sets of `desktopMods`). Project names, last roles,
+the project order and keys set in the menu are kept in `hs.settings`.
 
 Methods: `go(project, role)`, `goProject(project)`, `rename(project)`, `nameOf(project)`,
-`move(project, position)`, `syncShortcuts`, `checkDesktops`, `toast(text)`, `refresh`, `stop`.
+`move(project, position)`, `setProjectKeys("123qw")` (empty: the default), `editProjectKeys`, `syncShortcuts`, `checkDesktops`, `toast(text)`, `refresh`, `stop`.
 A `project` is the number of its row of desktops (project 2 = desktops 4–6), whatever ⌥ key
-it is on; `position` is the ⌥ key.
+it is on; `position` is its place in the menu (1 = the first key).
 
 Turn on *System Settings › Desktop & Dock › switch to a Space with open windows*
 (`install.sh --hammerspoon` does).

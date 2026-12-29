@@ -14,6 +14,7 @@ local DEFAULTS = {
   colors = { "🔵", "🟢", "🟠", "🟣", "🟡", "🔴", "🟤", "⚪", "⚫" },
   sounds = { "Glass", "Ping", "Hero", "Submarine", "Purr", "Tink", "Funk", "Pop", "Blow" },
   projectMods = { "alt" },
+  projectKeys = { "1", "2", "3", "q", "w", "e", "a", "s", "d" },
   roleMods = { "ctrl" },
   rename = { { "ctrl", "alt" }, "r" },
   desktopMods = { { "ctrl", "alt", "cmd" }, { "ctrl", "alt", "cmd", "shift" } },
@@ -32,6 +33,7 @@ local HOTKEYS_PLIST = os.getenv("HOME") .. "/Library/Preferences/com.apple.symbo
 local ACTIVATE_SETTINGS = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u"
 local NAMES_KEY, ROLES_KEY = "ProjectDesktops.names", "ProjectDesktops.lastRole"
 local ORDER_KEY = "ProjectDesktops.order"
+local KEYS_KEY = "ProjectDesktops.keys"
 local LEGACY_NAMES_KEY, LEGACY_ROLES_KEY = "projectNames", "lastRole3"
 
 function obj:_per()
@@ -87,6 +89,86 @@ function obj:_posOf(p)
   return p
 end
 
+function obj:_keyCount()
+  return math.min(self.config.projects, 9)
+end
+
+function obj:_parseKeys(text)
+  local keys, seen = {}, {}
+  for ch in (type(text) == "string" and text or ""):lower():gsub("[%s,]", ""):gmatch(".") do
+    if not ch:match("[a-z0-9]") then return nil, "Use only letters and digits." end
+    if seen[ch] then return nil, ch:upper() .. " is there twice." end
+    seen[ch] = true
+    table.insert(keys, ch)
+  end
+  if #keys ~= self:_keyCount() then
+    return nil, "Type " .. self:_keyCount() .. " keys, one per project (you typed " .. #keys .. ")."
+  end
+  return keys
+end
+
+function obj:_loadKeys()
+  local stored = self:_parseKeys(hs.settings.get(KEYS_KEY))
+  if stored then return stored end
+  local keys = {}
+  for k = 1, self:_keyCount() do keys[k] = self.config.projectKeys[k] end
+  return keys
+end
+
+function obj:_keyText(k)
+  local key = self.keys[k]
+  return key and (self:_modText(self.config.projectMods) .. tostring(key):upper()) or ("#" .. k)
+end
+
+function obj:_bindProjectKeys()
+  for _, hk in pairs(self.projectHotkeys or {}) do hk:delete() end
+  self.projectHotkeys = {}
+  local failed = {}
+  for k, key in pairs(self.keys) do
+    local hk = hs.hotkey.bind(self.config.projectMods, tostring(key), function()
+      if self.st then self.st:noteHotkey() end
+      self:goProject(self.order[k])
+    end)
+    if hk then self.projectHotkeys[k] = hk else table.insert(failed, self:_keyText(k)) end
+  end
+  if #failed > 0 then
+    hs.alert.show("Can't use " .. table.concat(failed, ", ") .. ": another shortcut may have it", 6)
+  end
+end
+
+function obj:setProjectKeys(text)
+  if text == nil or text:match("^[%s,]*$") then
+    hs.settings.clear(KEYS_KEY)
+  else
+    local keys, err = self:_parseKeys(text)
+    if not keys then return false, err end
+    hs.settings.set(KEYS_KEY, table.concat(keys))
+  end
+  self.keys = self:_loadKeys()
+  self:_bindProjectKeys()
+  self:refresh()
+  return true
+end
+
+function obj:editProjectKeys()
+  local prev = hs.window.frontmostWindow()
+  hs.focus()
+  local text, err = table.concat(self.keys, " "):upper(), nil
+  while true do
+    local btn
+    btn, text = hs.dialog.textPrompt("Project keys",
+      (err and ("⚠ " .. err .. "\n\n") or "")
+        .. "The keys that go to your projects with " .. self:_modText(self.config.projectMods)
+        .. ", in the order of the menu.\nLeave empty for the default.",
+      text, "Save", "Cancel")
+    if btn ~= "Save" then break end
+    local ok
+    ok, err = self:setProjectKeys(text)
+    if ok then break end
+  end
+  if prev then prev:focus() end
+end
+
 function obj:_save()
   hs.settings.set(NAMES_KEY, self.names)
   hs.settings.set(ROLES_KEY, self.lastRole)
@@ -99,7 +181,7 @@ function obj:move(p, k)
   table.insert(self.order, k, p)
   self:_save()
   self:refresh()
-  self:toast(self:_color(p) .. "  " .. self:nameOf(p) .. "  →  " .. self:_modText(self.config.projectMods) .. k)
+  self:toast(self:_color(p) .. "  " .. self:nameOf(p) .. "  →  " .. self:_keyText(k))
 end
 
 function obj:_slotSlug(p)
@@ -192,10 +274,10 @@ function obj:_menu()
     table.insert(items, 1, { title = "🔒 " .. self.secureHolder .. " is blocking shortcuts (Secure Input): quit it to fix" })
     table.insert(items, 2, { title = "-" })
   end
-  local pm, rm = self:_modText(self.config.projectMods), self:_modText(self.config.roleMods)
+  local rm = self:_modText(self.config.roleMods)
   for k, p in ipairs(self.order) do
     table.insert(items, {
-      title = self:_color(p) .. "  " .. self:nameOf(p) .. "    " .. pm .. k,
+      title = self:_color(p) .. "  " .. self:nameOf(p) .. "    " .. self:_keyText(k),
       checked = (p == self.active),
       fn = function() self:go(p, self.lastRole[p]) end,
     })
@@ -217,12 +299,13 @@ function obj:_menu()
     table.insert(sub, { title = self:_color(p) .. "  " .. self:nameOf(p) .. auto .. "…", fn = function() self:rename(p) end })
     local to = {}
     for j = 1, self.config.projects do
-      table.insert(to, { title = "To " .. pm .. j, disabled = (j == k), fn = function() self:move(p, j) end })
+      table.insert(to, { title = "To " .. self:_keyText(j), disabled = (j == k), fn = function() self:move(p, j) end })
     end
-    table.insert(moves, { title = self:_color(p) .. "  " .. self:nameOf(p) .. "    " .. pm .. k, menu = to })
+    table.insert(moves, { title = self:_color(p) .. "  " .. self:nameOf(p) .. "    " .. self:_keyText(k), menu = to })
   end
   table.insert(items, { title = "Rename project", menu = sub })
   table.insert(items, { title = "Move project", menu = moves })
+  table.insert(items, { title = "Project keys…", fn = function() self:editProjectKeys() end })
   table.insert(items, { title = "-" })
   table.insert(items, { title = "Reload config", fn = hs.reload })
   return items
@@ -267,7 +350,7 @@ function obj:rename(p)
   local detected = self:_detectedName(p)
   local btn, text = hs.dialog.textPrompt(
     "Rename project " .. self:_posOf(p),
-    self:_modText(self.config.projectMods) .. self:_posOf(p) .. "  ·  desktops " .. self:_desktopOf(p, 1) .. "–" .. self:_desktopOf(p, self:_per())
+    self:_keyText(self:_posOf(p)) .. "  ·  desktops " .. self:_desktopOf(p, 1) .. "–" .. self:_desktopOf(p, self:_per())
       .. "\nLeave empty to use the Super Terminal project on these desktops"
       .. (detected and (" (now: " .. detected .. ")") or "") .. ".",
     self.names[p], "Save", "Cancel")
@@ -320,7 +403,7 @@ function obj:_superTerminalOptions()
       local p, r = self:_slotOf(desktop)
       if not p then return nil end
       local mine = self.names[p] ~= "" and (" " .. self.names[p]) or ""
-      return self:_color(p) .. mine .. " " .. self:_modText(self.config.projectMods) .. self:_posOf(p) .. " · " .. self.config.roles[r]
+      return self:_color(p) .. mine .. " " .. self:_keyText(self:_posOf(p)) .. " · " .. self.config.roles[r]
     end,
     go = function(desktop)
       local p, r = self:_slotOf(desktop)
@@ -335,7 +418,8 @@ function obj:_superTerminalOptions()
       for k, p in ipairs(self.order) do
         list[k] = {
           name = self:nameOf(p),
-          label = self:_color(p) .. " " .. self:_modText(self.config.projectMods) .. k .. " · " .. self.config.roles[self.lastRole[p]],
+          key = self.keys[k] or false,
+          label = self:_color(p) .. " " .. self:_keyText(k) .. " · " .. self.config.roles[self.lastRole[p]],
           slug = self:_slotSlug(p),
           go = function() self:goProject(p) end,
         }
@@ -360,6 +444,7 @@ function obj:start(config)
   self.lastRole = self:_load(ROLES_KEY, LEGACY_ROLES_KEY,
     function(v) return type(v) == "number" and v >= 1 and v <= per end, self.config.homeRole)
   self.order = self:_loadOrder()
+  self.keys = self:_loadKeys()
   self.active = self.order[1]
   self.hotkeys = {}
 
@@ -371,12 +456,7 @@ function obj:start(config)
     if self.bar then self.bar:setMenu(function() return self:_menu() end) end
   end
 
-  for k = 1, math.min(self.config.projects, 9) do
-    table.insert(self.hotkeys, hs.hotkey.bind(self.config.projectMods, tostring(k), function()
-      if self.st then self.st:noteHotkey() end
-      self:goProject(self.order[k])
-    end))
-  end
+  self:_bindProjectKeys()
   for r = 1, per do
     if r <= 9 then
       table.insert(self.hotkeys, hs.hotkey.bind(self.config.roleMods, tostring(r), function()
@@ -407,6 +487,8 @@ end
 function obj:stop()
   for _, hk in ipairs(self.hotkeys or {}) do hk:delete() end
   self.hotkeys = {}
+  for _, hk in pairs(self.projectHotkeys or {}) do hk:delete() end
+  self.projectHotkeys = {}
   for _, key in ipairs({ "spaceWatcher", "secureTimer" }) do
     if self[key] then pcall(function() self[key]:stop() end) end
     self[key] = nil

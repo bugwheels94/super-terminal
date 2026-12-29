@@ -5,7 +5,7 @@ A Hammerspoon overlay for [Super Terminal](../../README.md).
 - **⌥⌥** (double-tap) toggles the overlay: one row per project open in a Super Terminal window
   (desktop, running, waiting count), plus one line per Claude session that needs you (local or
   devpod). Sessions of projects that aren't open are listed under "Other sessions".
-- **1–9** jump to a project (its first waiting session if any), **↑↓ ⏎** or click to pick a row, **Esc** closes.
+- **1–9** (or the slots' own keys) jump to a project (its first waiting session if any), **↑↓ ⏎** or click to pick a row, **Esc** closes.
 - A jump switches to the project's desktop, focuses its window, then the session's terminal
   (`ui/focus`). Sessions whose project isn't open in a window can't be jumped to.
 - You get a notification for each new waiting session. Clicking it jumps there.
@@ -13,7 +13,7 @@ A Hammerspoon overlay for [Super Terminal](../../README.md).
 ## Install
 
 With the Claude Code hook and [ProjectDesktops.spoon](ProjectDesktops.spoon/README.md)
-(a desktop per project and role, which the overlay's keys 1–n then follow):
+(a desktop per project and role, whose keys the overlay then uses):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bugwheels94/super-terminal/master/install.sh | sh -s -- --no-binary --claude-hooks --hammerspoon
@@ -47,7 +47,7 @@ spoon.SuperTerminal:start({
   sound = "Glass",          -- or function(desktop, slug)
   label = nil,              -- function(desktop, slug) → prefix text
   go = nil,                 -- function(desktop): switch desktops yourself
-  slots = nil,              -- function() → { {name, label, slug, go}, ... }: overlay keys 1..n are your own slots
+  slots = nil,              -- function() → { {name, label, slug, go, key}, ... }: your own slots, on overlay keys 1..n unless they have a key
   windowTitle = "^(.-) | Super Terminal$",  -- Lua pattern: a hub window's title → project name
   onChange = nil,           -- function(spoon), e.g. to update a menu bar
 })
