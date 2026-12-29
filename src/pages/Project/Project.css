@@ -62,7 +62,7 @@ body {
 	color: #777;
 	font-size: 13px;
 }
-/* Minimized terminals: one chip each, click to restore. */
+/* Minimized terminals: one chip each, click its title to restore. */
 .terminal-dock {
 	display: flex;
 	gap: 4px;
@@ -76,16 +76,35 @@ body {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	max-width: 260px;
+	max-width: 340px;
 	flex-shrink: 0;
-	padding: 1px 8px;
+	padding: 1px 4px 1px 0;
 	font-size: 12px;
 	line-height: 18px;
 	border: 1px solid #c0c0c0;
 	border-radius: 4px;
 	background: #f7f7f7;
 	color: #000;
+}
+.terminal-dock-restore {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	padding: 0 4px 0 8px;
+	font: inherit;
+	border: none;
+	background: none;
+	color: inherit;
 	cursor: pointer;
+}
+.terminal-dock-chip .terminal-actions {
+	gap: 0;
+	flex-shrink: 0;
+}
+.terminal-dock-chip .terminal-actions button {
+	padding: 2px 3px;
+	font-size: 12px;
 }
 .terminal-dock-chip:hover {
 	background: #fff;

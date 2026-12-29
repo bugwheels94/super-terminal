@@ -25,7 +25,7 @@ import { useState } from "react";
 import { Project } from "../../services/project";
 import { connectConnection } from "../../services/connections";
 import { createPortal } from "react-dom";
-import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown, BsChevronUp, BsChevronDown, BsClipboard, BsDashLg } from "react-icons/bs";
+import { BsArrowRepeat, BsGear, BsTerminal, BsArrowUp, BsArrowDown, BsChevronUp, BsChevronDown, BsClipboard, BsDashLg, BsPlay, BsWindowStack } from "react-icons/bs";
 import { FiCopy } from "react-icons/fi";
 import { ShellScript, useGetProjectScripts } from "../../services/shellScript";
 import { ShellScriptExecution } from "./ShellScriptExecution";
@@ -148,14 +148,42 @@ type Props = {
   conn: Connection;
   /** Shown as a badge for remote terminals. */
   connectionLabel?: string;
-  mainCommandCounter: number;
   commandToExecute: string;
   setCommandToExecute: (_: string) => void;
 };
 
 export type MyTerminalHandle = {
   fit: () => void;
+  /** Run one of the terminal's actions ("restart", "clone", ...). */
+  run: (command: string) => void;
+  /** Put the terminal's items in the context menu that is opening. */
+  showMenu: () => void;
 };
+
+/** The action buttons on a terminal's title bar, and on its chip while minimized. */
+export function TerminalActions({ run, minimized }: { run: (command: string) => void; minimized?: boolean }) {
+  return (
+    <div className="terminal-actions">
+      {!minimized && (
+        <button title="Minimize" onClick={() => run("minimize")}>
+          <BsDashLg />
+        </button>
+      )}
+      <button title="Reload" onClick={() => run("restart")}>
+        <BsArrowRepeat />
+      </button>
+      <button title="Clone" onClick={() => run("clone")}>
+        <FiCopy />
+      </button>
+      <button title="Settings" onClick={() => run("settings")}>
+        <BsGear />
+      </button>
+      <button title="Close" onClick={() => run("delete")}>
+        &#x2715;
+      </button>
+    </div>
+  );
+}
 
 export const MyTerminal = memo(
   forwardRef<MyTerminalHandle, Props>(
@@ -165,7 +193,6 @@ export const MyTerminal = memo(
         projectId,
         conn,
         connectionLabel,
-        mainCommandCounter,
         project,
         commandToExecute,
         setCommandToExecute,
@@ -209,6 +236,22 @@ export const MyTerminal = memo(
             case "minimize":
               setTerminalMinimized(conn, projectId, terminal.id, true);
               break;
+            case "restore":
+              setTerminalMinimized(conn, projectId, terminal.id, false);
+              break;
+            case "main":
+              if (!terminal.mainCommand?.trim()) {
+                showInfo("This terminal has no main command: set one in its settings");
+                break;
+              }
+              conn.fetch("post:terminal-command", {
+                data: { command: terminal.mainCommand + "\r\n", terminalId: terminal.id },
+                forget: true,
+                // Not later, when the terminal is connected again.
+                dropIfClosed: true,
+                namespace: "terminal",
+              });
+              break;
             case "editor":
               setIsCommandEditorVisible(true);
               break;
@@ -221,6 +264,7 @@ export const MyTerminal = memo(
           patchTerminal,
           setIsCommandEditorVisible,
           terminal.id,
+          terminal.mainCommand,
           conn,
           projectId,
         ],
@@ -325,31 +369,41 @@ export const MyTerminal = memo(
         })().catch(reportError("Could not upload the file"));
       };
 
-      // The terminal's context menu items, for a list of scripts.
+      // The terminal's context menu items, for a list of scripts. Minimized, there is no
+      // screen to jump around in.
       const menuItems = useCallback(
         (scripts: ShellScript[] | undefined) =>
           [
-            {
-              heading: "Commands",
-              title: "Go to previous command",
-              icon: <BsChevronUp style={{ verticalAlign: "middle" }} />,
-              onClick: () => commandAction("previous"),
-            },
-            {
-              title: "Go to next command",
-              icon: <BsChevronDown style={{ verticalAlign: "middle" }} />,
-              onClick: () => commandAction("next"),
-            },
-            {
-              title: "Copy command output",
-              icon: <BsClipboard style={{ verticalAlign: "middle" }} />,
-              onClick: () => commandAction("copy"),
-            },
+            ...(minimized
+              ? []
+              : [
+                  {
+                    heading: "Commands",
+                    title: "Go to previous command",
+                    icon: <BsChevronUp style={{ verticalAlign: "middle" }} />,
+                    onClick: () => commandAction("previous"),
+                  },
+                  {
+                    title: "Go to next command",
+                    icon: <BsChevronDown style={{ verticalAlign: "middle" }} />,
+                    onClick: () => commandAction("next"),
+                  },
+                  {
+                    title: "Copy command output",
+                    icon: <BsClipboard style={{ verticalAlign: "middle" }} />,
+                    onClick: () => commandAction("copy"),
+                  },
+                ]),
             {
               heading: "Terminal Actions",
               title: "Reload Terminal",
               icon: <BsArrowRepeat style={{ verticalAlign: "middle" }} />,
               onClick: () => executeCommandRef.current("restart"),
+            },
+            {
+              title: "Run Main Command",
+              icon: <BsPlay style={{ verticalAlign: "middle" }} />,
+              onClick: () => executeCommandRef.current("main"),
             },
             {
               title: "Clone Terminal",
@@ -361,11 +415,17 @@ export const MyTerminal = memo(
               icon: <BsGear style={{ verticalAlign: "middle" }} />,
               onClick: () => executeCommandRef.current("settings"),
             },
-            {
-              title: "Minimize Terminal",
-              icon: <BsDashLg style={{ verticalAlign: "middle" }} />,
-              onClick: () => executeCommandRef.current("minimize"),
-            },
+            minimized
+              ? {
+                  title: "Restore Terminal",
+                  icon: <BsWindowStack style={{ verticalAlign: "middle" }} />,
+                  onClick: () => executeCommandRef.current("restore"),
+                }
+              : {
+                  title: "Minimize Terminal",
+                  icon: <BsDashLg style={{ verticalAlign: "middle" }} />,
+                  onClick: () => executeCommandRef.current("minimize"),
+                },
             {
               title: "Execute Shell Script",
               icon: <BsTerminal style={{ verticalAlign: "middle" }} />,
@@ -382,12 +442,24 @@ export const MyTerminal = memo(
               placeholder: "Please create a shell script first.",
             },
           ] as ItemType[],
-        [commandAction],
+        [commandAction, minimized],
       );
 
       const contextMenuContextProvider = useContext(ContextMenuContextProvider);
       const [state, setState] = useState<{ term: TerminalView; addons: Addons; marks: CommandMarks } | null>(null);
       stateRef.current = state;
+
+      const showMenu = () => {
+        contextMenuContextProvider.addItems(menuItems(projectScripts), "child");
+        // Scripts may have changed in another window: show the saved ones once fetched,
+        // unless another terminal's menu was opened meanwhile.
+        const opened = ++menuOpenCount;
+        refetchScripts().then(({ data }) => {
+          if (opened === menuOpenCount && data) contextMenuContextProvider.addItems(menuItems(data), "child");
+        });
+      };
+      const showMenuRef = useRef(showMenu);
+      showMenuRef.current = showMenu;
 
       // Context menu on right-click
       useEffect(() => {
@@ -395,19 +467,13 @@ export const MyTerminal = memo(
         const el = containerRef.current;
         const temp = (e: MouseEvent) => {
           contextLineRef.current = lineAt(state.term, e.clientY);
-          contextMenuContextProvider.addItems(menuItems(projectScripts), "child");
-          // Scripts may have changed in another window: show the saved ones once fetched,
-          // unless another terminal's menu was opened meanwhile.
-          const opened = ++menuOpenCount;
-          refetchScripts().then(({ data }) => {
-            if (opened === menuOpenCount && data) contextMenuContextProvider.addItems(menuItems(data), "child");
-          });
+          showMenuRef.current();
         };
         el.addEventListener("contextmenu", temp, true);
         return () => {
           el.removeEventListener("contextmenu", temp, true);
         };
-      }, [menuItems, projectScripts, refetchScripts, state]);
+      }, [state]);
 
       // Theme changes
       useEffect(() => {
@@ -415,21 +481,8 @@ export const MyTerminal = memo(
         state.term.options.theme = convertToITheme(project.terminalTheme);
       }, [project.terminalTheme, state]);
 
-      // Main command execution
-      useEffect(() => {
-        if (mainCommandCounter === 0 || terminal.mainCommand == null) return;
-        conn.fetch("post:terminal-command", {
-          data: {
-            command: terminal.mainCommand + "\r\n",
-            terminalId: terminal.id,
-          },
-          forget: true,
-          namespace: "terminal",
-        });
-      }, [mainCommandCounter, terminal.id, terminal.mainCommand, conn]);
 
-
-      // Expose fit method to parent
+      // For the parent: the chip of a minimized terminal has its actions and menu.
       useImperativeHandle(
         ref,
         () => ({
@@ -437,6 +490,8 @@ export const MyTerminal = memo(
             if (!state) return;
             state.addons.fit.fit();
           },
+          run: (command) => executeCommandRef.current(command),
+          showMenu: () => showMenuRef.current(),
         }),
         [state],
       );
@@ -696,23 +751,7 @@ export const MyTerminal = memo(
               )}
               {terminal.title || "Terminal"}
             </span>
-            <div className="terminal-actions">
-              <button title="Minimize" onClick={() => executeCommand("minimize")}>
-                <BsDashLg />
-              </button>
-              <button title="Reload" onClick={() => executeCommand("restart")}>
-                <BsArrowRepeat />
-              </button>
-              <button title="Clone" onClick={() => executeCommand("clone")}>
-                <FiCopy />
-              </button>
-              <button title="Settings" onClick={() => executeCommand("settings")}>
-                <BsGear />
-              </button>
-              <button title="Close" onClick={() => executeCommand("delete")}>
-                &#x2715;
-              </button>
-            </div>
+            <TerminalActions run={executeCommand} />
           </div>
           <div ref={viewRef} className="terminal-body" />
           {dropping && (

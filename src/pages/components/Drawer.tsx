@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import './Drawer.css';
 import { FaTimes } from 'react-icons/fa';
 interface NativeDialogProps {
@@ -20,14 +21,16 @@ export const Drawer: React.FC<NativeDialogProps> = ({ open, onClose, children, t
 	};
 
 	if (!open) return null;
-	return (
+	// In the body: a minimized terminal's own elements are hidden.
+	return createPortal(
 		<dialog ref={dialogRef} open={open} className={className ? `drawer ${className}` : 'drawer'}>
 			<h4 className="dialog-title">{title}</h4>
 			<button className="dialog-close" onClick={handleClose}>
 				<FaTimes />
 			</button>
 			{children}
-		</dialog>
+		</dialog>,
+		document.body
 	);
 };
 

@@ -40,11 +40,6 @@ export const commands = [
 		keys: ['ctrl', 'shift', 'b'],
 	},
 	{
-		name: 'Run Main Command in all Terminals',
-		code: 'runMainCommandinAllTerminals',
-		keys: ['ctrl', 'shift', 'm'],
-	},
-	{
 		name: 'Save Project As',
 		code: 'terminalSettings',
 		keys: ['ctrl', 'shift', 's'],

@@ -1,5 +1,5 @@
 import { useState, useRef, useContext, useEffect, useMemo, ReactNode, forwardRef } from 'react';
-import { BsPlusLg, BsGear, BsTerminal, BsPlay, BsFolderX, BsFolder, BsHddNetwork, BsWindowStack } from 'react-icons/bs';
+import { BsPlusLg, BsGear, BsTerminal, BsFolderX, BsFolder, BsHddNetwork, BsWindowStack } from 'react-icons/bs';
 import { useNavigate } from 'react-router-dom';
 import { confirmDialog } from '../../utils/dialog';
 import { reportError } from '../../utils/notify';
@@ -19,7 +19,6 @@ type Position = { left: number; top: number } | null;
 
 function ContextMenu({
 	project,
-	setMainCommandCounter,
 	setProjectFormOpen,
 	setScriptVisible,
 	setConnectionsOpen,
@@ -28,7 +27,6 @@ function ContextMenu({
 	restoreAll,
 }: {
 	project: Project;
-	setMainCommandCounter: React.Dispatch<React.SetStateAction<number>>;
 	setProjectFormOpen: React.Dispatch<React.SetStateAction<boolean>>;
 	setScriptVisible: React.Dispatch<React.SetStateAction<boolean>>;
 	setConnectionsOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -108,17 +106,6 @@ function ContextMenu({
 							},
 					  ]
 					: []),
-				{
-					title: 'Run Main Command in all Terminals',
-					icon: <BsPlay style={{ verticalAlign: 'middle' }} />,
-					onClick: () => {
-						setMainCommandCounter((s) => s + 1);
-						setTimeout(() => {
-							setMainCommandCounter(0);
-						}, 0);
-					},
-				},
-
 				...(project.slug !== ''
 					? [
 							{

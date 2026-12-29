@@ -1,4 +1,4 @@
-import { lazy, ReactNode, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { createRef, lazy, ReactNode, RefObject, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { createContext } from "react";
 import { getTerminalQueryKey, setTerminalMinimized, Terminal, useGetTerminals } from "../../services/terminals";
 import {
@@ -9,7 +9,7 @@ import {
   PostProjectRequest,
   useGetProject,
 } from "../../services/project";
-import { MyTerminal } from "../MyTerminal/MyTerminal";
+import { MyTerminal, MyTerminalHandle, TerminalActions } from "../MyTerminal/MyTerminal";
 import "./Project.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { pool } from "../../utils/connection";
@@ -245,12 +245,13 @@ type GridItem = {
   /** Not connected yet: the chip connects instead of restoring. */
   pending?: boolean;
   restore: () => void;
+  /** The mounted terminal, for its chip's actions (none while pending). */
+  handle?: RefObject<MyTerminalHandle>;
 };
 
 function ProjectPage({ project, projectId }: { project: Project; projectId: number }) {
   const [projectFormOpen, setProjectFormOpen] = useState(false);
   const [scriptVisible, setScriptVisible] = useState(false);
-  const [mainCommandCounter, setMainCommandCounter] = useState(0);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { mutate: patchProject, error } = usePatchProject(project.id, {
@@ -304,22 +305,31 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
   const noop = useCallback(() => {}, []);
+  // One ref per terminal, the same on every render.
+  const handles = useRef(new Map<string, RefObject<MyTerminalHandle>>());
+  const handleOf = (key: string) => {
+    let handle = handles.current.get(key);
+    if (!handle) handles.current.set(key, (handle = createRef<MyTerminalHandle>()));
+    return handle;
+  };
 
   // Lay out only once both lists are known, so the grid doesn't re-flow on start.
   let items: GridItem[] | null = null;
   if (terminalsFresh && !remotesPending) {
     const list: GridItem[] = [];
     (terminals || []).forEach((terminal) => {
+      const key = `local:${terminal.id}`;
       list.push({
-        key: `local:${terminal.id}`,
+        key,
+        handle: handleOf(key),
         minimized: !!terminal.minimized,
         title: terminal.title || "Terminal",
         restore: () => setTerminalMinimized(pool.local, project.id, terminal.id, false),
         node: (
           <MyTerminal
+            ref={handleOf(key)}
             commandToExecute=""
             setCommandToExecute={noop}
-            mainCommandCounter={mainCommandCounter}
             projectId={project.id}
             project={project}
             terminal={terminal}
@@ -355,18 +365,20 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
         return;
       }
       data.terminals.forEach((terminal) => {
+        // Generation in the key: after a reconnect the terminal remounts and restores its screen.
+        const key = `${conn.id}:${terminal.id}:${data.generation}`;
         list.push({
-          // Generation in the key: after a reconnect the terminal remounts and restores its screen.
-          key: `${conn.id}:${terminal.id}:${data.generation}`,
+          key,
+          handle: handleOf(key),
           minimized: !!terminal.minimized,
           title: terminal.title || "Terminal",
           connectionLabel,
           restore: () => setTerminalMinimized(conn, data.remoteProjectId, terminal.id, false),
           node: (
             <MyTerminal
+              ref={handleOf(key)}
               commandToExecute=""
               setCommandToExecute={noop}
-              mainCommandCounter={mainCommandCounter}
               projectId={data.remoteProjectId}
               project={project}
               terminal={terminal}
@@ -407,7 +419,6 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
         <Suspense>
           <ContextMenu
             project={project}
-            setMainCommandCounter={setMainCommandCounter}
             setProjectFormOpen={setProjectFormOpen}
             setScriptVisible={setScriptVisible}
             setConnectionsOpen={setConnectionsOpen}
@@ -457,15 +468,21 @@ function ProjectPage({ project, projectId }: { project: Project; projectId: numb
           {minimizedItems.length > 0 && (
             <div className="terminal-dock">
               {minimizedItems.map((item) => (
-                <button
+                <div
                   key={item.key}
                   className={`terminal-dock-chip${item.pending ? " terminal-dock-chip--pending" : ""}`}
-                  title={item.pending ? "Not connected yet: click to connect" : "Restore"}
-                  onClick={item.restore}
+                  onContextMenu={() => item.handle?.current?.showMenu()}
                 >
-                  {item.connectionLabel && <span className="terminal-connection-badge">{item.connectionLabel}</span>}
-                  <span className="terminal-dock-title">{item.title}</span>
-                </button>
+                  <button
+                    className="terminal-dock-restore"
+                    title={item.pending ? "Not connected yet: click to connect" : "Restore"}
+                    onClick={item.restore}
+                  >
+                    {item.connectionLabel && <span className="terminal-connection-badge">{item.connectionLabel}</span>}
+                    <span className="terminal-dock-title">{item.title}</span>
+                  </button>
+                  {item.handle && <TerminalActions minimized run={(command) => item.handle?.current?.run(command)} />}
+                </div>
               ))}
             </div>
           )}
