@@ -4,6 +4,7 @@ use axum::{
         ws::{Message, WebSocket},
         Path, Query, WebSocketUpgrade,
     },
+    handler::Handler,
     http::{header, HeaderMap, StatusCode, Uri},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -12,6 +13,7 @@ use axum::{
 use serde_json::json;
 use rust_embed::Embed;
 use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tracing::{error, info};
 
@@ -368,7 +370,7 @@ pub async fn run(config: Config) -> Result<()> {
         );
     } else {
         let st = server_state.clone();
-        app = app.fallback(move |uri: Uri, headers: HeaderMap| async move {
+        let serve = move |uri: Uri, headers: HeaderMap| async move {
             let path = uri.path().trim_start_matches('/');
             let is_page = path.is_empty() || path == "index.html" || !path.contains('.');
             if is_page && !st.authorized(&headers) {
@@ -381,7 +383,8 @@ pub async fn run(config: Config) -> Result<()> {
                 }
             }
             serve_embedded(uri).await
-        });
+        };
+        app = app.fallback(serve.layer(CompressionLayer::new()));
     }
 
     let addr = format!("{}:{}", config.host, config.port);
@@ -405,30 +408,32 @@ async fn serve_embedded(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
 
     // Try exact file, then fall back to index.html for SPA routing
-    let file = if path.is_empty() {
-        UiAssets::get("index.html")
-    } else {
-        UiAssets::get(path).or_else(|| UiAssets::get("index.html"))
+    let (path, file) = match UiAssets::get(path) {
+        Some(file) => (path, Some(file)),
+        None => ("index.html", UiAssets::get("index.html")),
     };
 
     match file {
         Some(content) => {
-            let mime = mime_guess::from_path(if UiAssets::get(path).is_some() {
-                path
-            } else {
-                "index.html"
-            })
-            .first_or_text_plain()
-            .to_string();
-
+            let mime = mime_guess::from_path(path).first_or_text_plain().to_string();
             (
                 StatusCode::OK,
-                [(header::CONTENT_TYPE, mime)],
+                [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache_control(path).to_string())],
                 content.data.into_owned(),
             )
                 .into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Files in `assets/` have a hash of their content in the name, so a name never changes
+/// what it stands for. The rest (index.html, which names them) is asked for every time.
+fn cache_control(path: &str) -> &'static str {
+    if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     }
 }
 
@@ -560,6 +565,21 @@ mod tests {
         }
         h.insert(header::HOST, host.parse().unwrap());
         h
+    }
+
+    #[tokio::test]
+    async fn only_files_that_exist_are_kept_by_browsers() {
+        let cached = |path: String| async move {
+            let response = serve_embedded(path.parse().unwrap()).await;
+            response.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("immutable")
+        };
+        let script = UiAssets::iter().find(|p| p.starts_with("assets/") && p.ends_with(".js"));
+        if let Some(script) = script {
+            assert!(cached(format!("/{script}")).await);
+            assert!(!cached("/".into()).await);
+            // An older build's file: answered with index.html.
+            assert!(!cached("/assets/index-gone.js".into()).await);
+        }
     }
 
     #[test]
