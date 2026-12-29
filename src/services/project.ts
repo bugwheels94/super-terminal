@@ -2,10 +2,8 @@ import { UseMutationOptions, useMutation, useQueryClient } from "@tanstack/react
 import { useEffect } from "react";
 import type { ITheme } from "ghostty-web";
 import { fetchSocket } from "../utils/fetch";
-import { useMutationPlus } from "../utils/reactQueryPlus/mutation";
-import { useQueryPlus } from "../utils/reactQueryPlus/query";
 import { ApiError } from "../utils/error";
-import { cacheKey, setCached, updateCached } from "../utils/reactQueryPlus/cache";
+import { cacheKey, setCached, updateCached, useCachedQuery } from "../utils/query";
 import { appendUnique, byId, removeWhere, replaceWhere } from "../utils/lists";
 import { pool, ServerMessage } from "../utils/connection";
 
@@ -28,19 +26,18 @@ export const usePatchProject = (
   projectId: number,
   options: UseMutationOptions<Project, ApiError, PatchProjectRequest> = {},
 ) => {
-  return useMutationPlus<Project, PatchProjectRequest>(
-    getProjectQueryKey(projectId),
-    (body) =>
+  return useMutation<Project, ApiError, PatchProjectRequest>({
+    mutationFn: (body) =>
       fetchSocket<Project>(`patch:project`, {
         data: { project: body as any, id: projectId },
         namespace: "project",
       }),
-    options,
-  );
+    ...options,
+  });
 };
 
 export const useGetProjects = () => {
-  return useQueryPlus(
+  return useCachedQuery(
     getProjectsQueryKey(),
     () =>
       fetchSocket<Project[]>(`get:projects`, {
@@ -52,7 +49,7 @@ export const useGetProjects = () => {
   );
 };
 export const usePutProject = (projectSlug: string) => {
-  return useQueryPlus<number>(
+  return useCachedQuery<number>(
     `/projects/${projectSlug}`,
     () =>
       fetchSocket<number>(`put:project`, {
@@ -65,7 +62,7 @@ export const usePutProject = (projectSlug: string) => {
   );
 };
 export const useGetProject = (id?: number) => {
-  return useQueryPlus(
+  return useCachedQuery(
     getProjectQueryKey(id || -1),
     () =>
       fetchSocket<Project>(`get:project`, {
@@ -79,7 +76,7 @@ export const useGetProject = (id?: number) => {
 /** Not a mutation hook: it's started from a context menu that unmounts right away. */
 export const deleteProject = (id: number) => fetchSocket(`delete:project`, { namespace: "project", data: id });
 export const useGetRunningProjects = () => {
-  return useQueryPlus(
+  return useCachedQuery(
     runningProjectsQueryKey,
     () =>
       fetchSocket<number[]>(`get:running-projects`, {

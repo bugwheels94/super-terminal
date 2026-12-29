@@ -10,7 +10,7 @@ import { ws } from "../../utils/socket";
 import type { ServerMessage } from "../../utils/connection";
 import { Shell } from "./Shell";
 import Drawer from "../components/Drawer";
-import { updateCached } from "../../utils/reactQueryPlus/cache";
+import { updateCached } from "../../utils/query";
 import { appendUnique, byId, removeWhere, replaceWhere } from "../../utils/lists";
 
 const ShellScriptComponent = ({

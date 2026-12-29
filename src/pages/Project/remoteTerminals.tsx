@@ -17,7 +17,7 @@ import {
 } from "../../services/connections";
 import { useTerminalBroadcasts } from "../../services/terminalBroadcasts";
 import { reportError } from "../../utils/notify";
-import { updateCached } from "../../utils/reactQueryPlus/cache";
+import { updateCached } from "../../utils/query";
 import { byId, replaceWhere } from "../../utils/lists";
 
 /** Subscribe to socket state of several connections at once. */

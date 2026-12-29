@@ -13,7 +13,7 @@ import { MyTerminal, MyTerminalHandle, TerminalActions } from "../MyTerminal/MyT
 import "./Project.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { pool } from "../../utils/connection";
-import { updateCached } from "../../utils/reactQueryPlus/cache";
+import { updateCached } from "../../utils/query";
 import { useTerminalBroadcasts } from "../../services/terminalBroadcasts";
 import {
   connectConnection,

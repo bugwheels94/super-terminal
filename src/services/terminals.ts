@@ -1,8 +1,7 @@
 import { UseMutationOptions, useMutation } from "@tanstack/react-query";
 import { ApiError } from "../utils/error";
 import { Connection, LOCAL, pool } from "../utils/connection";
-import { useMutationPlus } from "../utils/reactQueryPlus/mutation";
-import { useQueryPlus } from "../utils/reactQueryPlus/query";
+import { useCachedQuery } from "../utils/query";
 import { addPrefixIfNotEmpty } from "../utils/string";
 
 export type Terminal = {
@@ -54,7 +53,7 @@ export const getTerminalQueryKey = (
 ) => `${connPrefix(connId)}/projects/${projectId}/terminals${addPrefixIfNotEmpty(terminalId, "/")}`;
 
 export const useGetTerminals = (projectId: number, options = {}, conn: Connection = pool.local) => {
-  return useQueryPlus<Terminal[], ApiError>(
+  return useCachedQuery<Terminal[]>(
     getTerminalQueryKey(projectId, undefined, conn.id),
     () =>
       conn.fetch<Terminal[]>(`get:terminals`, {
@@ -84,19 +83,17 @@ export const postTerminal = (conn: Connection, projectId: number, terminal: Part
   });
 
 export const usePostTerminal = (id: number, conn: Connection = pool.local) => {
-  return useMutationPlus<Terminal, { z?: number }, ApiError>(
-    getTerminalQueryKey(id, undefined, conn.id),
-    (terminal) => postTerminal(conn, id, terminal),
-  );
+  return useMutation<Terminal, ApiError, { z?: number }>({
+    mutationFn: (terminal) => postTerminal(conn, id, terminal),
+  });
 };
 export const useCloneTerminal = (
   projectId: number,
   options: UseMutationOptions<Terminal, ApiError, CloneTerminalRequest> = {},
   conn: Connection = pool.local,
 ) => {
-  return useMutationPlus<Terminal, CloneTerminalRequest, ApiError>(
-    getTerminalQueryKey(projectId, `terminal/copies`, conn.id),
-    (body) =>
+  return useMutation<Terminal, ApiError, CloneTerminalRequest>({
+    mutationFn: (body) =>
       conn.fetch<Terminal>(`clone:terminal`, {
         namespace: "terminal",
         data: {
@@ -105,17 +102,9 @@ export const useCloneTerminal = (
         },
         forget: true,
       }),
-    {
-      retry: (_, error) => {
-        if (error.status === 401) return false;
-        return true;
-      },
-      ...options,
-      onSuccess: (data, ...rest) => {
-        if (options.onSuccess) options.onSuccess(data, ...rest);
-      },
-    },
-  );
+    retry: (_, error) => error.status !== 401,
+    ...options,
+  });
 };
 export const usePatchTerminal = (
   projectId: number,
@@ -143,9 +132,8 @@ export const useDeleteTerminal = (
   options: UseMutationOptions<unknown, ApiError> = {},
   conn: Connection = pool.local,
 ) => {
-  return useMutationPlus(
-    getTerminalQueryKey(projectId, id, conn.id),
-    () =>
+  return useMutation({
+    mutationFn: () =>
       conn.fetch(`delete:terminal`, {
         namespace: "terminal",
         data: {
@@ -154,12 +142,7 @@ export const useDeleteTerminal = (
         },
         forget: true,
       }),
-    {
-      retry: (_, error) => {
-        if (error.status === 401) return false;
-        return true;
-      },
-      ...options,
-    },
-  );
+    retry: (_, error) => error.status !== 401,
+    ...options,
+  });
 };

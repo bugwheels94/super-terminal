@@ -1,9 +1,3 @@
-export function capitalizeFirstLetter(string: string) {
-	return string.charAt(0).toUpperCase() + string.slice(1);
-}
-export function pascalToSentence(string: string) {
-	return string.replace(/([a-z])([A-Z])/g, '$1 $2');
-}
 export const pluralizeIfNeeded = (count: number | undefined, noun: string, suffix = 's') =>
 	`${count} ${noun}${count !== 1 ? suffix : ''}`;
 

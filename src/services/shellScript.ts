@@ -1,6 +1,7 @@
+import { useMutation } from '@tanstack/react-query';
+import { ApiError } from '../utils/error';
 import { fetchSocket } from '../utils/fetch';
-import { useMutationPlus } from '../utils/reactQueryPlus/mutation';
-import { useQueryPlus } from '../utils/reactQueryPlus/query';
+import { useCachedQuery } from '../utils/query';
 import { addPrefixIfNotEmpty } from '../utils/string';
 
 export type ShellScript = {
@@ -19,26 +20,23 @@ type PatchShellScript = Partial<PostShellScript>;
 
 export const getProjectScriptQueryKey = (projectId: number, scriptId?: number) =>
 	`/projects/${projectId}/${addPrefixIfNotEmpty(scriptId, 'scripts/')}`;
-export const getProjectScriptCopyQueryKey = (projectId: number, scriptId?: number) =>
-	`/projects/${projectId}/scripts/${scriptId}/copies`;
-export const getTerminalScriptExecutionQueryKey = (terminalId: number, scriptId: number) =>
-	`/terminals/${terminalId}/scripts/${scriptId}/executions`;
 
 export const usePatchProjectScript = (projectId: number, scriptId: number) => {
-	return useMutationPlus<null, PatchShellScript>(getProjectScriptQueryKey(projectId), (body) =>
-		fetchSocket(`patch:script`, {
-			namespace: 'shell-script',
-			forget: true,
-			data: {
-				scriptId,
-				projectId,
-				script: body,
-			},
-		})
-	);
+	return useMutation<null, ApiError, PatchShellScript>({
+		mutationFn: (body) =>
+			fetchSocket(`patch:script`, {
+				namespace: 'shell-script',
+				forget: true,
+				data: {
+					scriptId,
+					projectId,
+					script: body,
+				},
+			}),
+	});
 };
 export const useGetProjectScripts = (projectId: number) => {
-	return useQueryPlus(
+	return useCachedQuery(
 		getProjectScriptQueryKey(projectId),
 		async () => {
 			try {
@@ -57,33 +55,34 @@ export const useGetProjectScripts = (projectId: number) => {
 	);
 };
 export const usePostProjectScript = (projectId: number) => {
-	return useMutationPlus<null, PostShellScript>(getProjectScriptQueryKey(projectId), (body) =>
-		fetchSocket(`post:script`, {
-			namespace: 'shell-script',
-			forget: true,
-			data: {
-				projectId,
-				...body,
-			},
-		})
-	);
+	return useMutation<null, ApiError, PostShellScript>({
+		mutationFn: (body) =>
+			fetchSocket(`post:script`, {
+				namespace: 'shell-script',
+				forget: true,
+				data: {
+					projectId,
+					...body,
+				},
+			}),
+	});
 };
 export const useCloneProjectScript = (projectId: number, scriptId: number) => {
-	return useMutationPlus<null, PostShellScript>(getProjectScriptCopyQueryKey(projectId, scriptId), () =>
-		fetchSocket(`clone:script`, {
-			namespace: 'shell-script',
-			forget: true,
-			data: {
-				scriptId: scriptId,
-				projectId,
-			},
-		})
-	);
+	return useMutation<null, ApiError, PostShellScript>({
+		mutationFn: () =>
+			fetchSocket(`clone:script`, {
+				namespace: 'shell-script',
+				forget: true,
+				data: {
+					scriptId: scriptId,
+					projectId,
+				},
+			}),
+	});
 };
 export const usePostProjectScriptExecution = (terminalId: number, scriptId: number) => {
-	return useMutationPlus<null, Record<string, unknown>>(
-		getTerminalScriptExecutionQueryKey(terminalId, scriptId),
-		(body) =>
+	return useMutation<null, ApiError, Record<string, unknown>>({
+		mutationFn: (body) =>
 			fetchSocket(`execute:script`, {
 				namespace: 'shell-script',
 				data: {
@@ -91,16 +90,17 @@ export const usePostProjectScriptExecution = (terminalId: number, scriptId: numb
 					terminalId,
 					parameters: body,
 				},
-			})
-	);
+			}),
+	});
 };
 
 export const useDeleteProjectScript = (projectId: number, scriptId: number) => {
-	return useMutationPlus(getProjectScriptQueryKey(projectId, scriptId), () =>
-		fetchSocket(`delete:script`, {
-			namespace: 'shell-script',
-			forget: true,
-			data: { scriptId, projectId },
-		})
-	);
+	return useMutation<unknown, ApiError>({
+		mutationFn: () =>
+			fetchSocket(`delete:script`, {
+				namespace: 'shell-script',
+				forget: true,
+				data: { scriptId, projectId },
+			}),
+	});
 };

@@ -1,9 +1,8 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { pool, ServerMessage } from "../utils/connection";
-import { useQueryPlus } from "../utils/reactQueryPlus/query";
 import { Terminal } from "./terminals";
-import { cacheKey } from "../utils/reactQueryPlus/cache";
+import { cacheKey, useCachedQuery } from "../utils/query";
 import { confirmDialog } from "../utils/dialog";
 import { reportError } from "../utils/notify";
 
@@ -73,22 +72,21 @@ export const projectRemotesQueryKey = (projectId: number) => `/projects/${projec
 export const remoteTerminalsQueryKey = (connId: string, slug: string) => ["remote-terminals", connId, slug];
 
 export const useGetConnections = () =>
-  useQueryPlus<RemoteConnection[]>(connectionsQueryKey, () =>
+  useCachedQuery<RemoteConnection[]>(connectionsQueryKey, () =>
     local.fetch<RemoteConnection[]>("get:connections", { namespace: NS }),
   );
 
 export const useConnectionStatuses = () =>
-  useQueryPlus<Record<number, ConnectionStatus>>(
+  useCachedQuery<Record<number, ConnectionStatus>>(
     connectionStatusesQueryKey,
     async () => {
       const list = await local.fetch<ConnectionStatus[]>("get:connection-statuses", { namespace: NS });
       return Object.fromEntries(list.map((s) => [s.id, s]));
     },
-    { hideGlobalLoader: true, hideGlobalFetcher: true },
   );
 
 export const useGetProjectRemotes = (projectId: number) =>
-  useQueryPlus<ProjectRemote[]>(projectRemotesQueryKey(projectId), () =>
+  useCachedQuery<ProjectRemote[]>(projectRemotesQueryKey(projectId), () =>
     local.fetch<ProjectRemote[]>("get:project-remotes", { namespace: NS, data: { projectId } }),
   );
 
