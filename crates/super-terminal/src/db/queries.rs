@@ -141,6 +141,23 @@ pub async fn update_terminal(
     update_row(pool, "terminals", TERMINAL_COLUMNS, id, updates).await
 }
 
+/// Save the folders the terminals' shells are in (see `pty::cwd`), except of terminals
+/// with startup commands. Writes only what changed.
+pub async fn save_terminal_folders(pool: &SqlitePool, folders: &[(i64, String)]) -> Result<()> {
+    let saved: std::collections::HashMap<i64, Option<String>> =
+        sqlx::query_as("SELECT id, cwd FROM terminals WHERE TRIM(COALESCE(startup_commands, '')) = ''")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+    for (id, folder) in folders {
+        if saved.get(id).is_some_and(|cwd| cwd.as_ref() != Some(folder)) {
+            sqlx::query("UPDATE terminals SET cwd = ? WHERE id = ?").bind(folder).bind(id).execute(pool).await?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn delete_terminal(pool: &SqlitePool, id: i64) -> Result<()> {
     sqlx::query("DELETE FROM terminals WHERE id = ?")
         .bind(id)

@@ -118,10 +118,6 @@ function TerminalSettingsForm({ terminal, patchTerminal, error }: { terminal: Te
         <input style={settingsInputStyle} placeholder="Terminal Title" value={(values as any).title || ''} onChange={(e) => set('title', e.target.value)} />
       </div>
       <div style={settingsRowStyle}>
-        <label style={settingsLabelStyle}>Current Working Directory</label>
-        <input style={settingsInputStyle} placeholder="Current Working Directory" value={(values as any).cwd || ''} onChange={(e) => set('cwd', e.target.value)} />
-      </div>
-      <div style={settingsRowStyle}>
         <label style={settingsLabelStyle}>Shell Location</label>
         <input style={settingsInputStyle} placeholder="/usr/bin/bash" value={(values as any).shell || ''} onChange={(e) => set('shell', e.target.value)} />
       </div>

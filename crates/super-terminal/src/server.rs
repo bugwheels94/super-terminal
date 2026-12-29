@@ -216,6 +216,8 @@ pub async fn run(config: Config) -> Result<()> {
     bus::federation::start(bus.clone(), remotes.clone(), pool.clone());
 
     let screens = crate::screen::Screens::new(pool.clone());
+    tokio::spawn(pty::cwd::track(pool.clone(), pty_map.clone()));
+    let shells = (pool.clone(), pty_map.clone());
     let state = AppState {
         pool,
         pty_map,
@@ -390,7 +392,9 @@ pub async fn run(config: Config) -> Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await;
     remotes.shutdown();
-    // So the next server restores the screens as they are now.
+    // So the next server restores the screens as they are now, and starts the shells in
+    // the folders they are in.
+    pty::cwd::save(&shells.0, &shells.1, None).await;
     screens.save_all(std::time::Duration::from_secs(2)).await;
     result?;
 

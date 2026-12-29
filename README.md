@@ -23,6 +23,7 @@
 ## Features
 
 - **Session restoration** — terminals and their screens and scrollback survive reboots (macOS and Linux servers)
+- **Folders remembered** — a terminal reopens in the folder you left it in (macOS and Linux servers; one with startup commands keeps the folder it had when you added them)
 - **Project workspaces** — group related terminals together, launch everything with one click
 - **Startup commands** — auto-run commands like `git config --user.name` when opening a project
 - **Environment variables** — set once per project, never type them again

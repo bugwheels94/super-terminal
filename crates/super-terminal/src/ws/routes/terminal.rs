@@ -42,6 +42,8 @@ pub async fn handle(
             let project_id = req_i64(data, "projectId")?;
             let terminal_id = req_i64(data, "id")?;
 
+            // The clone opens in the folder this terminal is in now.
+            crate::pty::cwd::save(&state.pool, &state.pty_map, Some(terminal_id)).await;
             let old_terminal = queries::get_terminal(&state.pool, terminal_id).await?;
             let clone_data = json!({
                 "title": format!("{}-clone", old_terminal.title.as_deref().unwrap_or("Terminal")),
@@ -82,6 +84,7 @@ pub async fn handle(
             let meta = terminal_data.get("meta");
 
             if restart {
+                crate::pty::cwd::save(&state.pool, &state.pty_map, Some(id)).await;
                 kill_pty(id, &state.pty_map);
                 let terminal = queries::get_terminal(&state.pool, id).await?;
                 let meta_info = meta.map(req_size).transpose()?;

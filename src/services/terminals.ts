@@ -26,7 +26,6 @@ export type Terminal = {
   mainCommand?: string;
   startupCommands?: string;
   startupEnvironmentVariables?: string;
-  cwd?: string;
 };
 export type PostTerminalRequest = {
   projectSlug: string;

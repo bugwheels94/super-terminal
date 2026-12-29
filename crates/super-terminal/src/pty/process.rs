@@ -53,10 +53,13 @@ pub fn spawn_pty(
         cmd.arg("-l");
     }
 
-    // Set CWD with env var expansion
+    // The folder the last shell was in (see `cwd`), or one typed into the settings of an
+    // older version, which may have $VARs. A folder that is gone becomes the home folder.
     let resolved_cwd = if let Some(c) = cwd {
         if c.is_empty() {
             home_dir()
+        } else if std::path::Path::new(c).is_dir() {
+            c.to_string()
         } else {
             expand_env_vars(c)
         }
